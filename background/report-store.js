@@ -6,6 +6,25 @@
 const DEAD_LINK_STATUSES = ['network_error', 'server_error', 'access_denied', 'not_found'];
 
 /**
+ * 根据报告数据刷新工具栏角标：显示章节有更新的书签数量。
+ * 绿色数字角标，超过 99 显示 99+；无报告或数量为 0 时清空角标。
+ * 扫描进行中显示的是蓝色进度百分比角标，此时跳过避免覆盖。
+ * 本函数是扫描结束后角标状态的唯一写入口（进度角标由 scan-runner 维护）。
+ */
+async function refreshChapterUpdateBadge() {
+  if (scanState.isScanning) return;
+  const data = await chrome.storage.local.get('scanResults');
+  const results = (data.scanResults && data.scanResults.results) || [];
+  const count = results.filter((r) => r.chapterChanged).length;
+  if (count > 0) {
+    chrome.action.setBadgeBackgroundColor({ color: '#16a34a' });
+    chrome.action.setBadgeText({ text: count > 99 ? '99+' : String(count) });
+  } else {
+    chrome.action.setBadgeText({ text: '' });
+  }
+}
+
+/**
  * 构建摘要统计
  */
 function buildSummary(results) {
@@ -158,6 +177,9 @@ async function pruneScanResults(ids) {
   if (snapshotChanged) updates.chapterSnapshot = snapshot;
 
   await chrome.storage.local.set(updates);
+
+  // 已删条目可能包含章节更新项，同步刷新角标数字
+  await refreshChapterUpdateBadge();
 }
 
 /**
@@ -272,6 +294,7 @@ async function finalizePartialReport(completedResults) {
     });
 
     await chrome.storage.local.set({ scanResults: reportData });
+    await refreshChapterUpdateBadge();
     notifyScanComplete();
   } catch (e) {
     console.error('生成部分报告失败:', e);

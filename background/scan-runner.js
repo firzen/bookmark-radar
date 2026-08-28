@@ -369,8 +369,8 @@ async function startScan(concurrency, force, humanVerify, timeoutSec) {
     notifyScanComplete();
   } finally {
     scanState.isScanning = false;
-    // 清除角标
-    chrome.action.setBadgeText({ text: '' });
+    // 角标切换为章节更新数（无更新时清空）
+    refreshChapterUpdateBadge();
   }
 }
 
@@ -494,6 +494,7 @@ async function rescanUrls(urls, concurrency, timeoutSec, humanVerify) {
     return { success: false };
   } finally {
     scanState.isScanning = false;
-    chrome.action.setBadgeText({ text: '' });
+    // 角标切换为章节更新数（重扫可能使部分条目更新标记消失，数字随之减少）
+    refreshChapterUpdateBadge();
   }
 }

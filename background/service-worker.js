@@ -17,9 +17,6 @@ const DEFAULT_CONCURRENCY = 1; // 默认并发数
 let humanVerifyEnabled = false; // 真人验证模式：验证页临时前台激活
 let loadTimeoutMs = 30000; // 页面加载超时（默认 30 秒，popup 可配置）
 
-// 启动时清除可能残留的角标（上次扫描中浏览器被关闭等场景）
-chrome.action.setBadgeText({ text: '' });
-
 let scanState = {
   isScanning: false,
   shouldStop: false,
@@ -29,6 +26,10 @@ let scanState = {
   results: [],
   startTime: null,
 };
+
+// 启动时从存储恢复章节更新数角标：SW 空闲被杀后重新唤醒、或上次扫描中
+// 浏览器被关闭（此时会清掉残留的进度百分比角标，因为 isScanning 重置为 false）
+refreshChapterUpdateBadge();
 
 // 超时秒数钳制：限制在 5~300 秒，非法值回退 30 秒，返回毫秒
 function clampTimeoutSec(timeoutSec) {
