@@ -152,16 +152,37 @@ function navigateAndWaitForTabComplete(tabId, expectedUrl, timeoutMs = 30000) {
 }
 
 /**
- * 注入提取脚本（带超时保护）。
- * 页面导航卡住未提交时 executeScript 会无限等待，这里兑底返回 null。
- * classifier 需在 extractor 之前注入（extractor 调用其分类函数）
+ * 注入/调用提取脚本（带超时保护）。
+ * 同一 document 的 isolated world 会保留已注入脚本；验证页重试不能重复注入
+ * 含顶层 const 的 i18n/classifier/extractor 文件，否则会触发重复声明错误。
+ * 页面导航卡住未提交时 executeScript 会无限等待，这里兜底返回 null。
  */
 function injectExtractor(tabId, timeoutMs = 15000) {
-  return Promise.race([
-    chrome.scripting.executeScript({
+  const callExistingExtractor = () => chrome.scripting.executeScript({
+    target: { tabId },
+    func: () => {
+      const extract = globalThis.__bookmarkRadarExtractCurrentDocument;
+      return typeof extract === 'function' ? extract() : null;
+    },
+  });
+
+  const run = async () => {
+    // 新文档没有该全局函数，才按依赖顺序加载脚本；已有时直接重新提取。
+    const [probe] = await chrome.scripting.executeScript({
       target: { tabId },
-      files: ['shared/i18n.js', 'shared/classifier.js', 'content/extractor.js'],
-    }),
+      func: () => typeof globalThis.__bookmarkRadarExtractCurrentDocument === 'function',
+    });
+    if (!probe || !probe.result) {
+      await chrome.scripting.executeScript({
+        target: { tabId },
+        files: ['shared/i18n.js', 'shared/classifier.js', 'content/extractor.js'],
+      });
+    }
+    return callExistingExtractor();
+  };
+
+  return Promise.race([
+    run(),
     new Promise((resolve) => setTimeout(() => resolve(null), timeoutMs)),
   ]);
 }
@@ -237,7 +258,9 @@ async function fetchAndAnalyze(bookmark) {
 
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), Math.min(loadTimeoutMs, 30000));
+    // Chrome 会终止超过 30 秒仍未收到响应的扩展 SW fetch；留出 5 秒余量，
+    // 让 AbortController 先收口并回到标签页诊断路径。
+    const timer = setTimeout(() => controller.abort(), Math.min(loadTimeoutMs, 25000));
     const resp = await fetch(targetUrl, {
       redirect: 'follow',
       credentials: 'omit',

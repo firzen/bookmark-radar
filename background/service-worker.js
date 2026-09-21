@@ -27,9 +27,9 @@ let scanState = {
   startTime: null,
 };
 
-// 启动时从存储恢复章节更新数角标：SW 空闲被杀后重新唤醒、或上次扫描中
-// 浏览器被关闭（此时会清掉残留的进度百分比角标，因为 isScanning 重置为 false）
-refreshChapterUpdateBadge();
+// SW 意外终止或浏览器退出后，从持久化检查点生成部分报告并清理残留工作标签。
+// 所有消息先等待该恢复流程，避免恢复与新扫描并发写入同一份报告。
+const scanRuntimeReady = recoverInterruptedScan();
 
 // 超时秒数钳制：限制在 5~300 秒，非法值回退 30 秒，返回毫秒
 function clampTimeoutSec(timeoutSec) {
@@ -37,43 +37,59 @@ function clampTimeoutSec(timeoutSec) {
   return (Number.isFinite(sec) && sec >= 5 ? Math.min(sec, 300) : 30) * 1000;
 }
 
-// 监听来自 popup / 报告页的消息
+// 只在一次扫描 Promise 存续期间调用轻量扩展 API，防止 MV3 在长任务中间
+// 因 30 秒空闲回收 SW。扫描结束立即清除，不做永久后台常驻。
+function keepAliveUntil(promise) {
+  const ping = () => chrome.runtime.getPlatformInfo().catch(() => {});
+  ping();
+  const timer = setInterval(ping, 20 * 1000);
+  return Promise.resolve(promise).finally(() => clearInterval(timer));
+}
+
+function launchScan(promise) {
+  keepAliveUntil(promise).catch((error) => {
+    console.error('[Bookmark Radar] 扫描任务未处理异常:', error);
+  });
+}
+
+// 监听来自 popup / 报告页的消息。统一等待启动恢复完成，并保持消息通道到
+// sendResponse 调用为止；真正的扫描任务立即确认启动，不让消息事件悬挂数分钟。
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (message.action === 'startScan') {
-    if (scanState.isScanning) {
-      sendResponse({ error: t('scanRunning') });
-      return false;
-    }
-    startScan(message.concurrency || DEFAULT_CONCURRENCY, !!message.force, !!message.humanVerify, message.timeout);
-    sendResponse({ started: true });
-  } else if (message.action === 'getScanStatus') {
-    sendResponse({ ...scanState });
-  } else if (message.action === 'getResults') {
-    chrome.storage.local.get('scanResults', (data) => {
+  scanRuntimeReady.then(async () => {
+    if (message.action === 'startScan') {
+      if (scanState.isScanning) {
+        sendResponse({ error: t('scanRunning') });
+        return;
+      }
+      launchScan(startScan(message.concurrency || DEFAULT_CONCURRENCY, !!message.force, !!message.humanVerify, message.timeout));
+      sendResponse({ started: true });
+    } else if (message.action === 'getScanStatus') {
+      sendResponse({ ...scanState });
+    } else if (message.action === 'getResults') {
+      const data = await chrome.storage.local.get('scanResults');
       sendResponse(data.scanResults || null);
-    });
-    return true; // 异步响应
-  } else if (message.action === 'deleteBookmarks') {
-    // 批量删除书签，并同步修剪存储中的报告（否则刷新后已删书签会重新出现）
-    deleteBookmarks(message.ids).then(async () => {
+    } else if (message.action === 'deleteBookmarks') {
+      // 批量删除书签，并同步修剪存储中的报告（否则刷新后已删书签会重新出现）
+      await deleteBookmarks(message.ids);
       await pruneScanResults(message.ids);
       sendResponse({ success: true });
-    }).catch((err) => {
-      sendResponse({ success: false, error: err.message });
-    });
-    return true; // 异步响应
-  } else if (message.action === 'stopScan') {
-    scanState.shouldStop = true;
-    sendResponse({ stopped: true });
-  } else if (message.action === 'rescanBookmarks') {
-    // 条目级重扫：忽略缓存，只扫勾选的 URL
-    if (scanState.isScanning) {
-      sendResponse({ error: t('scanRunning') });
-      return false;
+    } else if (message.action === 'stopScan') {
+      scanState.shouldStop = true;
+      sendResponse({ stopped: true });
+    } else if (message.action === 'rescanBookmarks') {
+      // 条目级重扫同样立即返回；完成与错误通过 scanComplete/scanError 广播。
+      if (scanState.isScanning) {
+        sendResponse({ error: t('scanRunning') });
+        return;
+      }
+      launchScan(rescanUrls(message.urls || [], message.concurrency, message.timeout, message.humanVerify));
+      sendResponse({ started: true });
+    } else {
+      sendResponse(undefined);
     }
-    rescanUrls(message.urls || [], message.concurrency, message.timeout, message.humanVerify)
-      .then((r) => sendResponse(r));
-    return true; // 异步响应
-  }
-  return false;
+  }).catch((err) => {
+    console.error('[Bookmark Radar] 消息处理失败:', err);
+    sendResponse({ error: err.message || t('unknownError') });
+  });
+  return true;
 });

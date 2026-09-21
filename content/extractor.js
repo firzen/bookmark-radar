@@ -302,9 +302,13 @@ function analyzeBookmarkDocument(doc, locHref, tfn) {
   };
 }
 
-// 页面注入入口：仅在存在 document 时自动执行（executeScript 注入场景）；
+// 页面注入入口：把提取函数挂到本扩展独有的 isolated world 全局对象。
+// 验证页重试时 background 只调用这个函数，不重复加载含顶层 const 的共享脚本，
+// 否则同一 document 会出现「Identifier has already been declared」。
 // 后台 service worker 经 importScripts 加载时 document 为 undefined，
 // 此时本文件只注册 analyzeBookmarkDocument 函数，供 fetch 回退路径调用。
-(typeof document !== 'undefined' && document.body)
-  ? analyzeBookmarkDocument(document, location.href, t)
-  : null;
+if (typeof document !== 'undefined' && document.body) {
+  globalThis.__bookmarkRadarExtractCurrentDocument = () =>
+    analyzeBookmarkDocument(document, location.href, t);
+  globalThis.__bookmarkRadarExtractCurrentDocument();
+}

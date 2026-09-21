@@ -249,7 +249,7 @@ async function mergeRescanResults(newResults, tree) {
  * 已扫出的目录条目，因此优先采用调用方传入的内存结果。
  * @param {Array} completedResults 本次运行已完成的结果（可为空）
  */
-async function finalizePartialReport(completedResults) {
+async function finalizePartialReport(completedResults, startTime = scanState.startTime) {
   try {
     const tree = await chrome.bookmarks.getTree();
     const bookmarks = flattenBookmarks(tree);
@@ -286,7 +286,7 @@ async function finalizePartialReport(completedResults) {
     }
 
     const reportData = buildReportData(results, {
-      startTime: scanState.startTime,
+      startTime,
       total: bookmarks.length,
       duplicates,
       emptyFolders,
