@@ -96,7 +96,9 @@ function analyzeBookmarkDocument(doc, locHref, tfn) {
     const cleaned = cleanLinkText(link);
 
     // 章节标题通常较短：过滤商品卡片、评分组件等超长文案
-    if (cleaned.length > 40) return false;
+    if (cleaned.length > 40 || isArchiveDate(cleaned)) return false;
+    // 同时覆盖局部列表和全局评分。不要因整页使用 archive 样式而排除正文。
+    if (link.closest('.BlogArchive, [id^="BlogArchive"], .widget_archive, .widget_calendar, .archives, #archives, .calendar, #calendar, #wp-calendar, .calendar_wrap')) return false;
     // 噪声字符：问号（FAQ 问题）、百分号/星（评分组件）
     if (/[\uff1f?%\u661f]/.test(cleaned)) return false;
     // 年份开头：博客归档/期刊链接（如 "2018年8月(3)"、"2024年10期"）

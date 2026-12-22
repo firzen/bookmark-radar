@@ -73,6 +73,10 @@
 | **Output** | Cleanup list | Chapter briefing + cleanup suggestions (one-click delete) |
 | **Typical user** | People with messy bookmarks | Novel/manga followers who also want healthy bookmarks |
 
+## Batch deletion and blog archives
+
+Deletion runs once per ID. The report counts deleted, missing and failed items separately. Failed items stay selected with an explanation. Only empty folders can be deleted. Chapter detection skips blog archives, calendars and date-only labels. Scans discard date-only chapter histories and snapshots.
+
 ## Retries and backup domains
 
 Full scans and selective rescans check one URL per hostname at a time. Temporary connection errors, timeouts and server errors trigger retries after 2, 5 and 10 seconds. HTTP prompts and 404s do not trigger failover.

@@ -119,11 +119,10 @@ async function pruneScanResults(ids) {
   if (!scanResults || !Array.isArray(scanResults.results)) return;
 
   const removed = scanResults.results.filter((r) => idSet.has(r.bookmarkId));
-  if (removed.length === 0) return;
 
   const results = scanResults.results.filter((r) => !idSet.has(r.bookmarkId));
   scanResults.results = results;
-  scanResults.total = results.length;
+  scanResults.total = scanResults.partial ? Math.max(results.length, scanResults.total - removed.length) : results.length;
   scanResults.summary = buildSummary(results);
 
   // 清理列表同步：重复组删到只剩 1 份时不再算重复

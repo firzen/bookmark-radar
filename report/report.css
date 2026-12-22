@@ -194,3 +194,15 @@ body {
 }
 #attemptDialog form { text-align: right; }
 #attemptDialog button { padding: 4px 14px; cursor: pointer; }
+
+#deleteStatus {
+  max-width: 1200px;
+  margin: 8px auto;
+  padding: 10px 16px;
+  background: #fff;
+  border-left: 3px solid #526785;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 28vh;
+  overflow: auto;
+}

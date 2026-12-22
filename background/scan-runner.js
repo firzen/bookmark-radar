@@ -138,40 +138,56 @@ function findDuplicates(nodes) {
   return Object.values(urlMap).filter((group) => group.length >= 2);
 }
 
-/**
- * 查找空文件夹（无书签或仅含空子文件夹）
- */
+// 只列出真正没有子项的普通文件夹。保留系统文件夹和受管理的文件夹。
 function findEmptyFolders(nodes) {
-  const emptyFolders = [];
-
-  function hasBookmarks(node) {
-    if (node.url) return true;
-    if (!node.children || node.children.length === 0) return false;
-    return node.children.some(hasBookmarks);
-  }
-
+  const empty = [];
   function walk(items) {
     for (const node of items) {
-      if (node.children && node.title) { // 有 title 说明是用户文件夹
-        if (!hasBookmarks(node)) {
-          emptyFolders.push({ id: node.id, title: node.title });
-        }
-        walk(node.children);
+      if (!node.children) continue;
+      if (!node.children.length && node.title && node.parentId && node.parentId !== '0'
+          && !node.folderType && !node.unmodifiable) {
+        empty.push({ id: node.id, title: node.title });
       }
+      walk(node.children);
     }
   }
   walk(nodes);
-
-  return emptyFolders;
+  return empty;
 }
 
-/**
- * 批量删除书签
- */
-async function deleteBookmarks(ids) {
-  for (const id of ids) {
-    await chrome.bookmarks.removeTree(id);
+async function deleteBookmarks(items) {
+  const selected = new Map(items.map(item => [item.id, item]));
+  const deleted = [], missing = [], failed = [];
+  const tree = await chrome.bookmarks.getTree();
+  const existing = new Set();
+  function index(nodes) {
+    for (const node of nodes) {
+      existing.add(node.id);
+      if (node.children) index(node.children);
+    }
   }
+  index(tree);
+  for (const [id, item] of selected) {
+    if (!existing.has(id)) {
+      missing.push(id);
+      continue;
+    }
+    try {
+      const [node] = await chrome.bookmarks.get(id);
+      if ((node.url || '') !== item.url || (!node.url && node.title !== item.title)) {
+        throw new Error(t('deleteChanged'));
+      }
+      if (!node.url && (await chrome.bookmarks.getChildren(id)).length) {
+        throw new Error(t('folderNotEmpty'));
+      }
+      // remove 也会拒绝检查之后刚刚加入了子项的文件夹。
+      await chrome.bookmarks.remove(id);
+      deleted.push(id);
+    } catch (error) {
+      failed.push({ id, title: item.title, reason: error.message || t('unknownError') });
+    }
+  }
+  return { deleted, missing, failed };
 }
 
 /**

@@ -87,8 +87,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (message.action === 'releaseDirectory') {
           await releaseDirectory(message.url);
         } else {
-          await deleteBookmarks(message.ids);
-          await pruneScanResults(message.ids);
+          if (!Array.isArray(message.items)) throw new Error(t('deleteChanged'));
+          const result = await deleteBookmarks(message.items);
+          const removed = [...result.deleted, ...result.missing];
+          try {
+            if (removed.length) await pruneScanResults(removed);
+          } catch (error) {
+            result.syncError = error.message || t('unknownError');
+          }
+          sendResponse(result);
+          return;
         }
         sendResponse({ success: true });
       } finally {

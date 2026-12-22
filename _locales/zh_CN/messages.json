@@ -1,4 +1,8 @@
 {
+  "deleteSummary": { "message": "已删除 $1 项 · 已不存在 $2 项 · 删除失败 $3 项" },
+  "folderNotEmpty": { "message": "文件夹已有内容，已保留" },
+  "deleteChanged": { "message": "书签或报告已变化，请重新扫描后再选择" },
+  "deleteSyncError": { "message": "删除结果未同步到报告，请重新扫描。$1" },
   "scanDetails": { "message": "诊断" },
   "closeDetails": { "message": "关闭" },
   "primaryAttempt": { "message": "原站" },
@@ -116,7 +120,7 @@
   "openToConfirm": { "message": "打开书签确认" },
   "selectAll": { "message": "全选" },
   "deleteSelected": { "message": "删除选中" },
-  "confirmDelete": { "message": "确定删除 $1 个书签吗？此操作不可撤销。" },
+  "confirmDelete": { "message": "确定删除选中的 $1 项吗？此操作不可撤销。" },
   "deleting": { "message": "删除中..." },
   "deletedCount": { "message": "已删除 $1 项" },
   "deleteFailed": { "message": "删除失败" },

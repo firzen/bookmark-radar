@@ -1,4 +1,8 @@
 {
+  "deleteSummary": { "message": "Deleted: $1 · Already absent: $2 · Failed: $3" },
+  "folderNotEmpty": { "message": "Folder is no longer empty. Kept." },
+  "deleteChanged": { "message": "Bookmark or report changed. Scan again before selecting." },
+  "deleteSyncError": { "message": "Could not update the report. Scan again. $1" },
   "scanDetails": { "message": "Details" },
   "closeDetails": { "message": "Close" },
   "primaryAttempt": { "message": "Original" },
@@ -116,7 +120,7 @@
   "openToConfirm": { "message": "Open bookmark to confirm" },
   "selectAll": { "message": "Select all" },
   "deleteSelected": { "message": "Delete selected" },
-  "confirmDelete": { "message": "Delete $1 bookmarks? This cannot be undone." },
+  "confirmDelete": { "message": "Delete $1 selected items? This cannot be undone." },
   "deleting": { "message": "Deleting..." },
   "deletedCount": { "message": "Deleted $1 items" },
   "deleteFailed": { "message": "Delete failed" },

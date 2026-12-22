@@ -168,14 +168,14 @@ document.addEventListener('click', (e) => {
 });
 
 function updateRescanBtn() {
-  const n = document.querySelectorAll('.rescan-check:checked').length;
-  rescanBtn.disabled = rescanning || n === 0;
-  deleteBtn.disabled = rescanning || n === 0;
+  const n = selectedItems().length;
+  rescanBtn.disabled = deleting || rescanning || n === 0;
+  deleteBtn.disabled = deleting || rescanning || n === 0;
   rescanConcurrency.disabled = rescanning;
   rescanTimeout.disabled = rescanning;
   rescanHumanVerify.disabled = rescanning;
   rescanBtn.textContent = n > 0 ? t('rescanCount', [String(n)]) : t('rescanSelected');
-  deleteBtn.textContent = n > 0 ? t('deleteCount', [String(n)]) : t('deleteSelected');
+  deleteBtn.textContent = deleting ? t('deleting') : n > 0 ? t('deleteCount', [String(n)]) : t('deleteSelected');
 }
 
 rescanBtn.addEventListener('click', async () => {
@@ -196,19 +196,30 @@ const confirmOverlay = document.getElementById('confirmOverlay');
 const confirmMsg = document.getElementById('confirmMsg');
 const confirmCancel = document.getElementById('confirmCancel');
 const confirmOk = document.getElementById('confirmOk');
-let pendingDeleteIds = []; // 待确认删除的书签 id
+let pendingDelete = [];
+let deleting = false;
+const deleteStatus = document.getElementById('deleteStatus');
+
+function selectedItems() {
+  const items = new Map();
+  for (const box of document.querySelectorAll('.rescan-check:checked')) {
+    const id = box.dataset.id;
+    if (id) items.set(id, { id, url: box.dataset.url || '',
+      title: box.closest('tr').querySelector('.cell-bookmark').textContent.trim() });
+  }
+  return [...items.values()];
+}
 
 deleteBtn.addEventListener('click', () => {
-  const ids = Array.from(document.querySelectorAll('.rescan-check:checked'))
-    .map((cb) => cb.dataset.id).filter(Boolean);
-  if (ids.length === 0 || rescanning) return;
-  pendingDeleteIds = ids;
-  confirmMsg.textContent = t('confirmDelete', [String(ids.length)]);
+  if (deleting || rescanning) return;
+  pendingDelete = selectedItems();
+  if (!pendingDelete.length) return;
+  confirmMsg.textContent = t('confirmDelete', [String(pendingDelete.length)]);
   confirmOverlay.classList.remove('hidden');
 });
 
 confirmCancel.addEventListener('click', () => {
-  pendingDeleteIds = [];
+  pendingDelete = [];
   confirmOverlay.classList.add('hidden');
 });
 
@@ -218,22 +229,32 @@ confirmOverlay.addEventListener('click', (e) => {
 });
 
 confirmOk.addEventListener('click', async () => {
-  const ids = pendingDeleteIds;
-  pendingDeleteIds = [];
+  const items = pendingDelete;
+  pendingDelete = [];
   confirmOverlay.classList.add('hidden');
-  if (ids.length === 0 || rescanning) return;
-
-  deleteBtn.disabled = true;
-  deleteBtn.textContent = t('deleting');
-
-  const result = await chrome.runtime.sendMessage({ action: 'deleteBookmarks', ids });
-  if (result && result.success) {
-    // SW 已同步修剪存储中的报告；重新加载渲染，
-    // 摘要卡片/分组计数/已删条目一次性全部同步
-    await load();
-  } else {
-    deleteBtn.textContent = t('deleteFailed');
-    deleteBtn.disabled = false;
+  if (!items.length || rescanning || deleting) return;
+  deleting = true;
+  updateRescanBtn();
+  deleteStatus.hidden = true;
+  try {
+    const result = await chrome.runtime.sendMessage({ action: 'deleteBookmarks', items });
+    if (!result?.failed) throw new Error(result?.error || t('deleteFailed'));
+    const { deleted, missing, failed, syncError } = result;
+    const lines = [t('deleteSummary', [deleted, missing, failed].map(list => String(list.length)))];
+    for (const item of failed) lines.push(item.title + ' — ' + item.reason);
+    if (syncError) lines.push(t('deleteSyncError', [syncError]));
+    else await load();
+    const remaining = new Set(failed.map(item => item.id));
+    for (const box of document.querySelectorAll('.rescan-check')) {
+      box.checked = remaining.delete(box.dataset.id);
+    }
+    deleteStatus.textContent = lines.join('\n');
+  } catch (error) {
+    deleteStatus.textContent = t('deleteFailed') + ' — ' + error.message;
+  } finally {
+    deleting = false;
+    deleteStatus.hidden = false;
+    updateRescanBtn();
   }
 });
 

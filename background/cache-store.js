@@ -1,10 +1,17 @@
 // 每次扫描共用一个实例。旧缓存从结果中的原始网址恢复键。
 async function loadScanCache() {
-  const data = await chrome.storage.local.get(['resultCache', 'directoryCache']);
+  const data = await chrome.storage.local.get(['resultCache', 'directoryCache', 'chapterSnapshot']);
   const directoryCache = {};
   const resultCache = {};
   const now = Date.now();
   let dirty = false;
+  const snapshot = data.chapterSnapshot || {};
+  for (const [url, entry] of Object.entries(snapshot)) {
+    if (isArchiveDate(entry?.lastChapter)) {
+      delete snapshot[url];
+      dirty = true;
+    }
+  }
   function collect(source, target, valid) {
     for (const [key, entry] of Object.entries(source || {})) {
       const url = entry?.result?.url;
@@ -21,15 +28,11 @@ async function loadScanCache() {
     isCacheable(e.result) && !isChallengeTitle(e.result.pageTitle) &&
     now - e.checkedAt < cacheLifetime(e.result));
   if (dirty) {
-    const updates = { resultCache, directoryCache };
+    const updates = { resultCache, directoryCache, chapterSnapshot: snapshot };
     // 旧快照键会去掉末尾斜杠。原始 URL 只从对应目录记录恢复。
     for (const [key, entry] of Object.entries(data.directoryCache || {})) {
       const url = entry?.result?.url;
       if (!url || key === url || directoryCache[url] !== entry) continue;
-      if (!updates.chapterSnapshot) {
-        updates.chapterSnapshot = (await chrome.storage.local.get('chapterSnapshot')).chapterSnapshot || {};
-      }
-      const snapshot = updates.chapterSnapshot;
       if (snapshot[key] && !snapshot[url]) snapshot[url] = snapshot[key];
       if (!directoryCache[key]) delete snapshot[key];
     }

@@ -188,8 +188,17 @@ function cacheLifetime(result) {
   return (result.status === SCAN_STATUS.NOT_FOUND ? 3 : 30) * 86400000;
 }
 
+// 只排除完整的日期/归档标签，保留「第12章 12月」等真实章节名。
+function isArchiveDate(text) {
+  if (typeof text !== 'string') return false;
+  const label = text.normalize('NFKC').replace(/\s+/g, '').replace(/\(\d+\)$/, '');
+  return /^(?:19|20)\d{2}年$/.test(label)
+    || /^(?:(?:19|20)\d{2}年)?(?:0?[1-9]|1[0-2])月份?(?:(?:0?[1-9]|[12]\d|3[01])[日号])?$/.test(label)
+    || /^(?:19|20)\d{2}[-/.](?:0?[1-9]|1[0-2])(?:[-/.](?:0?[1-9]|[12]\d|3[01]))?$/.test(label);
+}
+
 function hasChapter(r) {
-  return r?.status === SCAN_STATUS.SUCCESS && r.isDirectory && typeof r.lastChapter === 'string' && !!r.lastChapter.trim() && !r.history;
+  return r?.status === SCAN_STATUS.SUCCESS && r.isDirectory && typeof r.lastChapter === 'string' && !!r.lastChapter.trim() && !isArchiveDate(r.lastChapter) && !r.history;
 }
 
 function cleanupCategory(r) {
