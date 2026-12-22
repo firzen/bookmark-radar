@@ -16,6 +16,11 @@ function escapeHtml(str) {
     .replace(/'/g, '&#039;');
 }
 
+function releasedIcon() {
+  const label = escapeHtml(t('released'));
+  return `<span class="directory-released" role="img" title="${label}" aria-label="${label}">✓</span>`;
+}
+
 function renderReport(data, options) {
   el('reportSection').classList.remove('hidden');
   el('emptyState').classList.add('hidden');
@@ -172,9 +177,16 @@ function createGroupElement(group, selectable) {
             <div class="chapter-line">
               <span class="chapter-value" title="${escapeHtml(item.lastChapter || item.message || '')}">${escapeHtml(item.lastChapter || item.message || '\u2014')}</span>
               ${isUpdated ? `<span class="chapter-new-badge" title="${escapeHtml(item.previousChapter || '')}">${t('chapterNew')}</span>` : ''}
-              ${selectable && item.isDirectory && item.lastChapter ? (item.protectionReleased ? t('released') :
-                `<button class="release-directory" data-release-url="${escapeHtml(item.url)}">${t('releaseDirectory')}</button>`) : ''}
-              ${item.history ? `<span class="history-warning ${item.status === 'not_found' ? 'missing' : ''}" title="${escapeHtml(historyDetails(item))}">${escapeHtml(historyWarning(item))}</span>` : ''}
+              ${item.history ? `<span class="history-warning ${item.status === 'not_found' ? 'missing' : ''}" title="${escapeHtml(historyWarning(item) + ' · ' + historyDetails(item))}">${escapeHtml(historyWarning(item))}</span>` : ''}
+              ${selectable && item.isDirectory && item.lastChapter ? (item.protectionReleased ? releasedIcon() :
+                `<button type="button" class="release-directory" data-release-url="${escapeHtml(item.url)}"
+                  title="${escapeHtml(t('releaseDirectory'))}" aria-label="${escapeHtml(t('releaseDirectory'))}">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                    stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M5 10V7a1 1 0 0 1 1-1c2.4-.5 4.4-1.6 6-3 2 1.7 4.4 2.8 7 3v5c0 5-3 8-7 10-4-2-7-5-7-10v-1Z"/>
+                    <path d="M9 12h6"/>
+                  </svg>
+                </button>`) : ''}
             </div>
           </td>
         </tr>`;

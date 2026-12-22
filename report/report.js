@@ -271,7 +271,7 @@ document.addEventListener('click', async event => {
       if (item.url === url) item.protectionReleased = true;
     }
     for (const control of document.querySelectorAll('[data-release-url]')) {
-      if (control.dataset.releaseUrl === url) control.replaceWith(t('released'));
+      if (control.dataset.releaseUrl === url) control.outerHTML = releasedIcon();
     }
   } catch (error) {
     button.disabled = false;
