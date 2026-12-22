@@ -26,7 +26,7 @@ function historyWarning(item) {
   const keys = {
     success: 'msgNonDirectory', network_error: 'groupNetErr', access_denied: 'groupAccess',
     not_found: 'groupNotFound', server_error: 'groupServer', timeout: 'groupTimeout',
-    cf_challenge: 'groupCf', parse_error: 'groupParse',
+    http_confirm: 'groupHttpConfirm', cf_challenge: 'groupCf', parse_error: 'groupParse',
   };
   return t('keptChapter', [t(keys[item.status] || 'groupError')]);
 }

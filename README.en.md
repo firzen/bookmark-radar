@@ -57,6 +57,7 @@
 | Access denied / not found | 403 / 404 |
 | Server error | 5xx server-side failures |
 | Timeout | Page load exceeded the configured seconds (default 30; not cached, re-checked next scan) |
+| HTTP access needs confirmation | When HTTP works, HTTPS fails and Chrome blocks navigation, the tab comes forward. Review the warning yourself. If you proceed within the configured timeout, scanning resumes. Otherwise rescan later. This result is neither cached for skipping nor marked as broken. |
 | Human verification | Verification page (not cached; can be passed manually) |
 | Unparseable | Blocked by CSP or unrecognized structure |
 

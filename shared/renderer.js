@@ -89,6 +89,9 @@ function renderSummary(summary) {
     { num: summary.cfChallenge || 0, lbl: t('sumCf'), cls: 's-cf' },
   ];
 
+  if (summary.httpConfirm) {
+    cards.push({ num: summary.httpConfirm, lbl: t('sumHttpConfirm'), cls: 's-neterr' });
+  }
   el('summaryBar').innerHTML = cards.map(c => `
     <div class="summary-card ${c.cls}">
       <span class="num">${c.num}</span>
@@ -106,6 +109,7 @@ const STATUS_GROUPS = [
   { key: 'not_found', title: t('groupNotFound'), dotClass: 'dot-access' },
   { key: 'server_error', title: t('groupServer'), dotClass: 'dot-server' },
   { key: 'timeout', title: t('groupTimeout'), dotClass: 'dot-timeout' },
+  { key: 'http_confirm', title: t('groupHttpConfirm'), dotClass: 'dot-neterr' },
   { key: 'cf_challenge', title: t('groupCf'), dotClass: 'dot-cf' },
   { key: 'parse_error', title: t('groupParse'), dotClass: 'dot-parse' },
   { key: 'error', title: t('groupError'), dotClass: 'dot-parse' },

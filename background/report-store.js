@@ -36,6 +36,7 @@ function buildSummary(results) {
     timeout: 0,
     parseError: 0,
     cfChallenge: 0,
+    httpConfirm: 0,
   };
 
   for (const r of results) {
@@ -61,6 +62,9 @@ function buildSummary(results) {
       case 'parse_error':
       case 'error':
         summary.parseError++;
+        break;
+      case 'http_confirm':
+        summary.httpConfirm++;
         break;
       case 'cf_challenge':
         summary.cfChallenge++;

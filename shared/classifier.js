@@ -11,6 +11,7 @@ const SCAN_STATUS = {
   NOT_FOUND: 'not_found',
   SERVER_ERROR: 'server_error',
   TIMEOUT: 'timeout',
+  HTTP_CONFIRM: 'http_confirm',
   CF_CHALLENGE: 'cf_challenge',
   PARSE_ERROR: 'parse_error',
   ERROR: 'error',
@@ -166,6 +167,17 @@ function classifyNetError(netErr, tfn) {
   return { status: 'network_error', text: code };
 }
 
+function isClientBlock(error) {
+  return /^(net::)?ERR_BLOCKED_BY_CLIENT$/.test(error);
+}
+
+// Chrome 不提供确认框状态。只有 HTTP 正常且 HTTPS 探测失败才提示检查确认框。
+function blockedHttpStatus(response, httpsFailed) {
+  if (response?.status === SCAN_STATUS.CF_CHALLENGE) return SCAN_STATUS.CF_CHALLENGE;
+  if (response?.httpOk && httpsFailed) return SCAN_STATUS.HTTP_CONFIRM;
+  return SCAN_STATUS.NETWORK_ERROR;
+}
+
 // 只有明确的普通页面和未找到页面可以跳过下次扫描。
 function isCacheable(result) {
   return !!result && !result.noCache && !result.isDirectory &&
@@ -182,6 +194,7 @@ function hasChapter(r) {
 
 function cleanupCategory(r) {
   if (r.history) return 'historyIssues';
+  if (r.status === SCAN_STATUS.HTTP_CONFIRM) return null;
   if (r.status === SCAN_STATUS.NOT_FOUND) return 'deadLinks';
   if (r.status === SCAN_STATUS.TIMEOUT) return 'timeouts';
   if (r.status !== SCAN_STATUS.SUCCESS) return 'unavailable';
