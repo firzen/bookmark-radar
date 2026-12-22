@@ -237,3 +237,14 @@ function repeatedNavigation() {
 function canTryBackup(result) {
   return shouldRetryScan(result) || result.status === SCAN_STATUS.CF_CHALLENGE || result.redirectLoop;
 }
+
+// 特别篇可单独形成目录，但不参与正篇序号竞争。
+function isSupplement(text) {
+  return /番外|小剧场|小劇場|特別篇|特别篇|剧场版|劇場版|外传|外傳|附录|附錄|おまけ|\b(?:bonus|extra|special|side story|appendix)\b/i.test(text);
+}
+
+function chapterChangedSince(previous, current) {
+  if (!previous || previous === current) return false;
+  // 旧版曾把特别篇的年份当成最大话数。首次恢复正篇只替换基准。
+  return !(isSupplement(previous) && !isSupplement(current));
+}

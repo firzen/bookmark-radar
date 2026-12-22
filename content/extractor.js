@@ -178,30 +178,51 @@ function analyzeBookmarkDocument(doc, locHref, tfn) {
       .trim();
   }
 
-  /** 单个章节列表内的最新一话：严格降序取首项，严格升序取末项，
-   *  非单调（如话/卷交叉排列）时遍历全部取序号最大值 */
-  function latestInList(chapters) {
-    const numbered = chapters.filter((cl) => cl.number !== null);
-    if (numbered.length >= 3) {
-      let strictlyDescending = true;
-      let strictlyAscending = true;
-      for (let i = 1; i < numbered.length; i++) {
-        if (numbered[i].number >= numbered[i - 1].number) strictlyDescending = false;
-        if (numbered[i].number <= numbered[i - 1].number) strictlyAscending = false;
-        if (!strictlyDescending && !strictlyAscending) break;
-      }
-      if (strictlyDescending) return chapters[0];
-      if (strictlyAscending) return chapters[chapters.length - 1];
-
-      // 非单调序列（如「话」与「卷」交叉排列）：取序号最大项，
-      // 避免 head/tail 均值法在交叉排列时误判最新话
-      let maxItem = numbered[0];
-      for (let i = 1; i < numbered.length; i++) {
-        if (numbered[i].number > maxItem.number) maxItem = numbered[i];
-      }
-      return maxItem;
+  // 保留作品路径，只归一化链接末段和查询参数中的数字。
+  function linkPattern(link) {
+    try {
+      const url = new URL(link.getAttribute('href'), link.baseURI || locHref);
+      const path = url.pathname.replace(/\/$/, '');
+      const split = path.lastIndexOf('/') + 1;
+      return url.origin + path.slice(0, split) + (path.slice(split) + url.search).replace(/\d+/g, '#');
+    } catch {
+      return '';
     }
-    return chapters[chapters.length - 1];
+  }
+
+  function latestInList(chapters) {
+    const regular = chapters.filter(item => !isSupplement(item.text));
+    const pool = regular.length ? regular : chapters;
+    const numbered = pool.filter(item => item.number !== null);
+    if (!numbered.length) return pool[pool.length - 1];
+
+    // 多个列表可能重复显示最新章节。按序号去重后寻找连续正篇，兼容升序和降序。
+    const byNumber = new Map();
+    const counts = new Map();
+    for (const item of numbered) {
+      if (byNumber.has(item.number)) continue;
+      const pattern = linkPattern(item.element);
+      byNumber.set(item.number, { item, pattern });
+      counts.set(pattern, (counts.get(pattern) || 0) + 1);
+    }
+    const numbers = [...byNumber.keys()].sort((a, b) => b - a);
+    const top = numbers[0];
+    const anchor = numbers.find(n => byNumber.has(n - 1) && byNumber.has(n - 2));
+    if (anchor !== undefined && top > anchor) {
+      const mainPattern = byNumber.get(anchor).pattern;
+      const majority = mainPattern && counts.get(mainPattern) > numbers.length / 2;
+      for (let i = 0; i < numbers.length && numbers[i] > anchor; i++) {
+        const n = numbers[i];
+        const candidate = byNumber.get(n);
+        const gap = n - numbers[i + 1];
+        // 相邻新话即使更换链接格式也保留。仅剔除与主序列显著脱节的孤立项。
+        if (gap === 1 || (gap <= 10 && (!majority || candidate.pattern === mainPattern))) {
+          return candidate.item;
+        }
+      }
+      return byNumber.get(anchor).item;
+    }
+    return byNumber.get(top).item;
   }
 
   /**
@@ -238,16 +259,10 @@ function analyzeBookmarkDocument(doc, locHref, tfn) {
    * 策略：优先找密集章节列表；找不到再退回全局占比/数量评分
    */
   function analyzeDirectory() {
-    // 1) 密集章节列表：每列表取最新一话，再跨列表取序号最大者
+    // 合并候选后统一判断，防止单独的番外列表压过正篇。
     const lists = findChapterLists();
     if (lists.length > 0) {
-      let best = null;
-      for (const list of lists) {
-        const latest = latestInList(list.chapters);
-        if (!best || (latest.number !== null && (best.number === null || latest.number > best.number))) {
-          best = latest;
-        }
-      }
+      const best = latestInList(lists.flatMap(list => list.chapters));
       return { isDirectory: true, lastChapter: best.text };
     }
 

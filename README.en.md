@@ -73,6 +73,8 @@
 | **Output** | Cleanup list | Chapter briefing + cleanup suggestions (one-click delete) |
 | **Typical user** | People with messy bookmarks | Novel/manga followers who also want healthy bookmarks |
 
+**Latest chapter selection** favors the main series. The scanner uses consecutive numbers and common link patterns to filter isolated high numbers. Extras remain eligible when no regular chapters exist. Switching from an extra to the main series resets the baseline without an update badge.
+
 ## Batch deletion and blog archives
 
 Deletion runs once per ID. The report counts deleted, missing and failed items separately. Failed items stay selected with an explanation. Only empty folders can be deleted. Chapter detection skips blog archives, calendars and date-only labels. Scans discard date-only chapter histories and snapshots.

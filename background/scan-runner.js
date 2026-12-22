@@ -499,7 +499,7 @@ function buildChapterSnapshot(results, oldSnapshot) {
     const url = cacheKey(r.url);
     const old = oldSnapshot[url];
     const updated = { ...r };
-    if (old && old.lastChapter && old.lastChapter !== r.lastChapter) {
+    if (chapterChangedSince(old?.lastChapter, r.lastChapter)) {
       updated.chapterChanged = true;
       updated.previousChapter = old.lastChapter;
     }
@@ -521,7 +521,7 @@ async function updateSnapshotForRescan(newResults) {
     if (!hasChapter(result)) continue;
     const key = cacheKey(url);
     const old = snapshot[key];
-    if (old && old.lastChapter && old.lastChapter !== result.lastChapter) {
+    if (chapterChangedSince(old?.lastChapter, result.lastChapter)) {
       result.chapterChanged = true;
       result.previousChapter = old.lastChapter;
     }
