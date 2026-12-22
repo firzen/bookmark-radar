@@ -20,7 +20,7 @@
   "seconds": { "message": "秒" },
   "tipTimeout": { "message": "页面加载超时秒数，超过记为超时" },
   "tipForce": { "message": "忽略缓存，重新检查所有书签，保留历史章节" },
-  "tipHuman": { "message": "遇到 Cloudflare 验证页时临时把标签切到前台等待质询通过，会短暂抢占焦点" },
+  "tipHuman": { "message": "遇到人机验证时临时切到前台。取消勾选后在后台等待。等待时长使用设置的超时时间。" },
   "concurrency1": { "message": "1 并发" },
   "concurrency3": { "message": "3 并发" },
   "concurrency5": { "message": "5 并发" },
@@ -77,7 +77,7 @@
   "groupNotFound": { "message": "疑似失效（页面不存在）" },
   "groupServer": { "message": "服务器错误" },
   "groupTimeout": { "message": "超时" },
-  "groupCf": { "message": "需人机验证 (Cloudflare)" },
+  "groupCf": { "message": "需人机验证" },
   "groupParse": { "message": "无法解析" },
   "groupError": { "message": "未知错误" },
 
@@ -112,7 +112,7 @@
   "parseErrorMsg": { "message": "无法解析页面" },
   "unknownError": { "message": "未知错误" },
   "tabClosedError": { "message": "扫描已中断：工作标签页被关闭。已完成的结果已缓存。" },
-  "cfMessage": { "message": "Cloudflare 人机验证" },
+  "cfMessage": { "message": "人机验证" },
   "msgDirectory": { "message": "目录页，已提取最后一话" },
   "msgNonDirectory": { "message": "非目录页" },
 

@@ -288,7 +288,7 @@ async function fetchAndAnalyze(bookmark) {
     // 非 200 响应：先检测响应体是否为验证页（如 51cto 的 567 + TEO），
     // 再按状态码分类，避免把反爬质询误报为「访问被拒」
     if (!resp.ok) {
-      if (isChallengeDoc({ title: '', bodyText: raw.slice(0, 500), htmlSnippet: raw.slice(0, 1500) })) {
+      if (isChallengeDoc({ title: html.match(/<title\b[^>]*>([^<]*)<\/title>/i)?.[1], bodyText: html.slice(0, 500), htmlSnippet: html.slice(0, 1500) })) {
         return { status: 'cf_challenge', message: t('cfMessage'), targetUrl };
       }
       if (resp.status === 404) return { status: 'not_found', message: t('err404'), targetUrl };
@@ -342,37 +342,45 @@ async function isTabOnErrorPage(tabId) {
   }
 }
 
-/**
- * 验证页重试：按配置轮询重注入，直到质询通过或次数用尽
- */
-async function retryChallenge(tabId, extracted, attempts, intervalMs) {
-  let final = extracted;
-  for (let attempt = 0; final.status === 'cf_challenge' && attempt < attempts; attempt++) {
-    await delay(intervalMs);
-    try {
-      const retry = await injectExtractor(tabId);
-      const retryResult = retry && retry[0] && retry[0].result;
-      if (!retryResult) break;
-      final = retryResult;
-    } catch (e) {
-      break; // 页面正在跳转或标签已关闭，退出重试
-    }
-  }
-  return final;
-}
+// 每个工作标签独立等待。停止扫描时同时唤醒所有等待中的标签。
+const challengeStops = new Set();
 
-/**
- * 人机验证处理：真人验证模式与默认后台等待仅重试参数不同
- */
 async function resolveChallenge(tabId, extracted) {
-  if (extracted.status !== 'cf_challenge') return extracted;
-  if (humanVerifyEnabled) {
-    // 后台标签 rAF 被暂停、质询跑不完：临时把该标签切到前台等质询通过
-    await activateTabForChallenge(tabId);
-    return retryChallenge(tabId, extracted, 10, 2000);
+  if (extracted.status !== 'cf_challenge' || scanState.shouldStop) return extracted;
+
+  const deadline = Date.now() + loadTimeoutMs;
+  let stop;
+  const stopped = new Promise(resolve => { stop = () => resolve(null); });
+  challengeStops.add(stop);
+  try {
+    if (humanVerifyEnabled) await Promise.race([activateTabForChallenge(tabId), stopped]);
+    while (!scanState.shouldStop && Date.now() < deadline) {
+      await Promise.race([delay(Math.min(1000, deadline - Date.now())), stopped]);
+      if (scanState.shouldStop || Date.now() >= deadline) break;
+      let tab;
+      try {
+        tab = await chrome.tabs.get(tabId);
+      } catch {
+        throw new Error('TAB_CLOSED');
+      }
+      if (tab.status === 'loading') continue;
+      const remaining = deadline - Date.now();
+      if (scanState.shouldStop || remaining <= 0) break;
+      try {
+        // 跳转会销毁旧文档。注入失败或结果为空时保留验证状态，等待新文档。
+        const retry = await Promise.race([injectExtractor(tabId, remaining), stopped]);
+        const result = retry?.[0]?.result;
+        if (!result || result.status === 'cf_challenge') continue;
+        if (result.status === 'success' && !result.isDirectory && result.emptyPage) continue;
+        return result;
+      } catch {
+        // 导航可能发生在 tabs.get 和脚本注入之间。
+      }
+    }
+    return extracted;
+  } finally {
+    challengeStops.delete(stop);
   }
-  // 默认路径：后台等待重试（JS 质询在后台通常跑不完，最终记为人机验证）
-  return retryChallenge(tabId, extracted, 3, 4000);
 }
 
 /**
@@ -537,6 +545,7 @@ async function checkUrlPipeline(bookmark, target, tabId) {
             final = await resolveChallenge(tabId, retryExtracted);
           }
         } catch (e) {
+          if (e.message === 'TAB_CLOSED') throw e;
           // 重试注入失败，保留第一次结论
         }
       }
@@ -585,6 +594,7 @@ async function checkUrlPipeline(bookmark, target, tabId) {
       message: final.message,
     });
   } catch (error) {
+    if (error.message === 'TAB_CLOSED') throw error;
     return done({ status: 'error', message: error.message || t('unknownError') });
   } finally {
     try { chrome.webNavigation.onErrorOccurred.removeListener(navErrListener); } catch (e) { /* 已移除 */ }

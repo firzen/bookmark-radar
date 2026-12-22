@@ -20,7 +20,7 @@
   "seconds": { "message": "s" },
   "tipTimeout": { "message": "Page load timeout in seconds; exceeding it counts as a timeout" },
   "tipForce": { "message": "Bypass the cache and check every bookmark, keeping chapter history" },
-  "tipHuman": { "message": "When a Cloudflare challenge page is detected, temporarily bring the tab to the foreground and wait for the challenge to pass (briefly steals focus)" },
+  "tipHuman": { "message": "Bring verification pages to the foreground. Uncheck to wait in the background. Both modes use the configured timeout." },
   "concurrency1": { "message": "1 tab" },
   "concurrency3": { "message": "3 tabs" },
   "concurrency5": { "message": "5 tabs" },
@@ -77,7 +77,7 @@
   "groupNotFound": { "message": "Possibly broken (not found)" },
   "groupServer": { "message": "Server error" },
   "groupTimeout": { "message": "Timeout" },
-  "groupCf": { "message": "Human verification (Cloudflare)" },
+  "groupCf": { "message": "Human verification" },
   "groupParse": { "message": "Unparseable" },
   "groupError": { "message": "Unknown error" },
 
@@ -112,7 +112,7 @@
   "parseErrorMsg": { "message": "Cannot parse page" },
   "unknownError": { "message": "Unknown error" },
   "tabClosedError": { "message": "Scan interrupted: a worker tab was closed. Completed results are cached." },
-  "cfMessage": { "message": "Cloudflare human verification" },
+  "cfMessage": { "message": "Human verification" },
   "msgDirectory": { "message": "Directory page, latest chapter extracted" },
   "msgNonDirectory": { "message": "Not a directory page" },
 

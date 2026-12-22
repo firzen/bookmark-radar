@@ -295,6 +295,7 @@ function analyzeBookmarkDocument(doc, locHref, tfn) {
 
   return {
     title,
+    emptyPage: !bodyText.trim(),
     isDirectory: result.isDirectory,
     lastChapter: result.lastChapter,
     status: 'success',

@@ -30,6 +30,11 @@ const CHALLENGE_MARKERS = {
     'attention required! | cloudflare',
     'performing security verification',
     '正在检查您的浏览器',
+    '防火墙正在检查您的访问',
+    '正在进行人机识别',
+    '正在进行人机验证',
+    '正在验证您的访问',
+    '正在检测您的浏览器',
     '验证您是真人',
     '正在进行安全验证',
     '正在验证连接安全性',
@@ -44,6 +49,8 @@ const CHALLENGE_MARKERS = {
  */
 function isChallengeDoc(info) {
   const title = String(info.title || '').toLowerCase();
+  // 只匹配完整标题，避免把讨论人机验证的文章当成拦截页。
+  if (title.trim() === '人机验证') return true;
   const bodyText = String(info.bodyText || '');
   const snippet = (
     title + '|' +

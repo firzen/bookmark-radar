@@ -27,7 +27,7 @@
 - **Selective rescan** — Check entries on the report page (Shift range-select supported) to bypass the cache and rescan; results merge into the report in place
 - **Reliable interruption** — Stop a scan at any time and instantly see partial results; auto-aborts (keeping progress) if a worker tab is closed accidentally
 - **Configurable timeout** — Page load timeout is user-configurable (default 30s, 5–300s)
-- **Cloudflare handling** — Auto-detects challenge pages; "Human verify" is checked by default and temporarily brings the tab to the foreground so the JS challenge can run (background tabs have `requestAnimationFrame` suspended and can never pass); or pass it manually via the report link — the clearance cookie then applies to the whole domain
+- **Human verification** — Detect Cloudflare and Chinese firewall pages. Check once per second through redirects until the configured timeout. Human verify brings the tab to the foreground. Uncheck it to wait in the background.
 - **Export** — Copy as text / export JSON
 - **Bilingual UI** — Automatically switches between Chinese and English based on the browser language
 
@@ -42,7 +42,7 @@
 
 ## Usage
 
-1. Click the toolbar icon and configure concurrency / timeout seconds (check **Force** to bypass the cache and re-scan; **Human verify** is checked by default — uncheck it to skip auto-passing challenges)
+1. Click the toolbar icon and configure concurrency / timeout seconds (check **Force** to bypass the cache and re-scan; **Human verify** is checked by default — uncheck it to wait in the background)
 2. Click **Start Scan**; you can **Stop** at any time to view partial results; the toolbar badge shows live progress
 3. The popup shows a quick list of **extracted chapters**; click **Open Full Report ↗** for the full-width report and bookmark cleanup
 4. In the report page, **check entries to rescan**, filter "updates only", or **Copy Text** / **Export JSON** to save the results
@@ -57,7 +57,7 @@
 | Access denied / not found | 403 / 404 |
 | Server error | 5xx server-side failures |
 | Timeout | Page load exceeded the configured seconds (default 30; not cached, re-checked next scan) |
-| Human verification | Cloudflare challenge page (not cached; can be passed manually) |
+| Human verification | Verification page (not cached; can be passed manually) |
 | Unparseable | Blocked by CSP or unrecognized structure |
 
 ## Comparison with Bookmarks Clean Up

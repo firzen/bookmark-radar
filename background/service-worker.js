@@ -93,6 +93,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
     } else if (message.action === 'stopScan') {
       scanState.shouldStop = true;
+      for (const stop of challengeStops) stop();
       sendResponse({ stopped: true });
     } else if (message.action === 'rescanBookmarks') {
       // 条目级重扫同样立即返回；完成与错误通过 scanComplete/scanError 广播。
