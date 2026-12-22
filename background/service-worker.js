@@ -7,6 +7,7 @@ importScripts(
   '../shared/i18n.js',
   '../shared/classifier.js',
   '../content/extractor.js',
+  'cache-store.js',
   'report-store.js',
   'checker.js',
   'scan-runner.js'
@@ -54,8 +55,13 @@ function launchScan(promise) {
 
 // 监听来自 popup / 报告页的消息。统一等待启动恢复完成，并保持消息通道到
 // sendResponse 调用为止；真正的扫描任务立即确认启动，不让消息事件悬挂数分钟。
+let editingReport = false;
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   scanRuntimeReady.then(async () => {
+    if (editingReport && ['startScan', 'rescanBookmarks'].includes(message.action)) {
+      sendResponse({ error: t('reportBusy') });
+      return;
+    }
     if (message.action === 'startScan') {
       if (scanState.isScanning) {
         sendResponse({ error: t('scanRunning') });
@@ -68,11 +74,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     } else if (message.action === 'getResults') {
       const data = await chrome.storage.local.get('scanResults');
       sendResponse(data.scanResults || null);
-    } else if (message.action === 'deleteBookmarks') {
-      // 批量删除书签，并同步修剪存储中的报告（否则刷新后已删书签会重新出现）
-      await deleteBookmarks(message.ids);
-      await pruneScanResults(message.ids);
-      sendResponse({ success: true });
+    } else if (['deleteBookmarks', 'releaseDirectory'].includes(message.action)) {
+      if (scanState.isScanning || editingReport) {
+        sendResponse({ error: t(scanState.isScanning ? 'scanRunning' : 'reportBusy') });
+        return;
+      }
+      editingReport = true;
+      try {
+        if (message.action === 'releaseDirectory') {
+          await releaseDirectory(message.url);
+        } else {
+          await deleteBookmarks(message.ids);
+          await pruneScanResults(message.ids);
+        }
+        sendResponse({ success: true });
+      } finally {
+        editingReport = false;
+      }
     } else if (message.action === 'stopScan') {
       scanState.shouldStop = true;
       sendResponse({ stopped: true });

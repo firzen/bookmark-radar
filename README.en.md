@@ -17,7 +17,8 @@
 ## Features
 
 - **Full scan + concurrency** — Reads all bookmarks and checks them with 1/3/5/10 concurrent tabs (default 1, last choice remembered); the toolbar badge shows live progress percentage
-- **Smart cache** — 30-day per-bookmark cache for instant re-scans; directory pages (extracted chapters), timeouts and challenge pages are never cached so they are re-checked every scan to track updates; "Force" clears the cache and re-scans; rescan results are written back to the cache so stale conclusions never resurface
+- **Smart cache** — Ordinary pages expire after 30 days and missing pages after 3 days. Retry temporary failures on the next scan. Force bypasses the cache. Cache and duplicate checks distinguish trailing slashes.
+- **Directory protection** — Recheck saved directories every scan. On network errors, challenges, missing pages or failed detection, show the saved chapter with a warning. Hover for timestamps, reason and failure count. Use **Remove directory protection** to reclassify the URL on the next scan. Only unprotected missing pages count as possibly broken.
 - **Chapter update detection** — Compares against the previous chapter snapshot; bookmarks with new chapters are highlighted, and the report page can filter "updates only"
 - **Silent background** — Worker tabs live in a collapsed tab group and never interrupt your browsing
 - **Directory detection** — Automatically recognizes novel/manga directory pages (Chinese / English / Japanese chapter patterns) and extracts the last chapter with smart ordering detection
@@ -41,7 +42,7 @@
 
 ## Usage
 
-1. Click the toolbar icon and configure concurrency / timeout seconds (check **Force** to clear the cache and re-scan; **Human verify** is checked by default — uncheck it to skip auto-passing challenges)
+1. Click the toolbar icon and configure concurrency / timeout seconds (check **Force** to bypass the cache and re-scan; **Human verify** is checked by default — uncheck it to skip auto-passing challenges)
 2. Click **Start Scan**; you can **Stop** at any time to view partial results; the toolbar badge shows live progress
 3. The popup shows a quick list of **extracted chapters**; click **Open Full Report ↗** for the full-width report and bookmark cleanup
 4. In the report page, **check entries to rescan**, filter "updates only", or **Copy Text** / **Export JSON** to save the results
@@ -50,7 +51,7 @@
 
 | Group | Meaning |
 |-------|---------|
-| Success – chapters extracted | Directory page; last chapter extracted |
+| Directories including saved chapters | Current chapters or saved chapters with warnings |
 | Success – not a directory | Page loaded fine but is not a directory page |
 | Network error | DNS failure, connection refused/reset, etc. |
 | Access denied / not found | 403 / 404 |
@@ -97,7 +98,8 @@ bookmark-radar/
 │   ├── service-worker.js      # Entry: message routing and global config
 │   ├── checker.js             # Per-bookmark pipeline (static fetch → navigate → inject → challenge retry → fallback)
 │   ├── scan-runner.js         # Concurrency scheduling & progress (shared by full scan and rescan)
-│   └── report-store.js        # Report assembly, cache write-back and chapter snapshots
+│   ├── cache-store.js         # Directory protection and batched cache writes
+│   └── report-store.js        # Report assembly and cleanup
 ├── content/
 │   └── extractor.js           # Injected script (chapter extraction + directory recognition)
 ├── shared/
@@ -112,9 +114,9 @@ bookmark-radar/
 ### Core flow
 
 ```
-Start scan (optionally clear cache with Force)
+Start scan (optionally bypass cache with Force)
     ↓
-Load 30-day cache; skipped bookmarks count into progress immediately
+Load valid cache entries and count skipped bookmarks toward progress
     ↓
 Create N background tabs + collapsed tab group; uncached bookmarks round-robin assigned
     ↓

@@ -159,22 +159,29 @@ function classifyNetError(netErr, tfn) {
   return { status: 'network_error', text: code };
 }
 
-/**
- * 缓存可用性单一规则（读写两侧共用）：
- * 超时/人机验证/未知错误不缓存（环境性瞬时故障，重扫成本低）；
- * 目录页不缓存（每次重查才能追踪最新章节）；
- * 显式标记 noCache 的结果不缓存（如静态抓取的非目录结论）
- */
+// 只有明确的普通页面和未找到页面可以跳过下次扫描。
 function isCacheable(result) {
-  return !!result
-    && result.status !== SCAN_STATUS.TIMEOUT
-    && result.status !== SCAN_STATUS.CF_CHALLENGE
-    && result.status !== SCAN_STATUS.ERROR
-    && !result.isDirectory
-    && !result.noCache;
+  return !!result && !result.noCache && !result.isDirectory &&
+    [SCAN_STATUS.SUCCESS, SCAN_STATUS.NOT_FOUND].includes(result.status);
 }
 
-// 缓存键归一化：与重复检测一致忽略末尾斜杠
+function cacheLifetime(result) {
+  return (result.status === SCAN_STATUS.NOT_FOUND ? 3 : 30) * 86400000;
+}
+
+function hasChapter(r) {
+  return r?.status === SCAN_STATUS.SUCCESS && r.isDirectory && typeof r.lastChapter === 'string' && !!r.lastChapter.trim() && !r.history;
+}
+
+function cleanupCategory(r) {
+  if (r.history) return 'historyIssues';
+  if (r.status === SCAN_STATUS.NOT_FOUND) return 'deadLinks';
+  if (r.status === SCAN_STATUS.TIMEOUT) return 'timeouts';
+  if (r.status !== SCAN_STATUS.SUCCESS) return 'unavailable';
+  return null;
+}
+
+// 路径和查询参数末尾的斜杠可能改变页面内容。
 function cacheKey(url) {
-  return String(url || '').replace(/\/+$/, '');
+  return String(url || '');
 }

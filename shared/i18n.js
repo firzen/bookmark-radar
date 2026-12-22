@@ -21,3 +21,18 @@ function applyI18n(root) {
 // 当前 UI 语言与日期格式 locale
 const UI_LANG = (chrome.i18n.getUILanguage() || 'en').toLowerCase();
 const DATE_LOCALE = UI_LANG.startsWith('zh') ? 'zh-CN' : 'en-US';
+
+function historyWarning(item) {
+  const keys = {
+    success: 'msgNonDirectory', network_error: 'groupNetErr', access_denied: 'groupAccess',
+    not_found: 'groupNotFound', server_error: 'groupServer', timeout: 'groupTimeout',
+    cf_challenge: 'groupCf', parse_error: 'groupParse',
+  };
+  return t('keptChapter', [t(keys[item.status] || 'groupError')]);
+}
+
+function historyDetails(item) {
+  const format = time => new Date(time).toLocaleString(DATE_LOCALE);
+  return t('historyDetails', [format(item.history.checkedAt), format(item.attemptedAt),
+    String(item.history.failures), item.message || historyWarning(item)]);
+}

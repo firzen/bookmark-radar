@@ -153,6 +153,7 @@ function showOpenReport(data) {
   const parts = [t('scannedCount', [String(data.results.length), String(data.total)])];
   if (data.summary) {
     parts.push(t('chaptersExtracted', [String(data.summary.successWithDirectory)]));
+    if (data.summary.historyCount) parts.push(t('historyIssues') + ' ' + data.summary.historyCount);
     const dead = (data.cleanup && data.cleanup.deadLinks || []).length;
     if (dead > 0) parts.push(t('deadLinksCount', [String(dead)]));
   }
@@ -164,7 +165,7 @@ function showOpenReport(data) {
 
 // 已提取章节快捷列表
 function showChapters(data) {
-  const items = (data.results || []).filter((r) => r.status === 'success' && r.isDirectory);
+  const items = (data.results || []).filter((r) => r.history || (r.status === 'success' && r.isDirectory));
   if (items.length === 0) {
     chaptersSection.classList.add('hidden');
     return;
@@ -180,6 +181,7 @@ function showChapters(data) {
       </td>
       <td class="cell-chapter">
         ${escapeHtml(item.lastChapter || '\u2014')}
+        ${item.history ? `<span class="history-warning" title="${escapeHtml(historyDetails(item))}">${escapeHtml(historyWarning(item))}</span>` : ''}
         ${item.chapterChanged ? `<span class="chapter-new-badge" title="${escapeHtml(item.previousChapter || '')}">${t('chapterNew')}</span>` : ''}
       </td>
     </tr>

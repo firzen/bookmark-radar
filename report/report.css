@@ -97,3 +97,14 @@ body {
 #reportSection.filter-updated-active .group-section tr:not([data-chapter-updated]) {
   display: none;
 }
+
+.release-directory {
+  display: block;
+  border: 0;
+  background: transparent;
+  padding: 3px 0;
+  color: #526785;
+  font-size: 12px;
+  cursor: pointer;
+}
+.release-directory:hover { text-decoration: underline; }

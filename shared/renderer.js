@@ -77,7 +77,7 @@ function appendCleanupGroups(groups, cleanup) {
 function renderSummary(summary) {
   const cards = [
     { num: summary.total, lbl: t('sumTotal'), cls: 's-total' },
-    { num: summary.successWithDirectory, lbl: t('sumDir'), cls: 's-dir' },
+    { num: summary.successWithDirectory + (summary.historyCount || 0), lbl: t('sumDir'), cls: 's-dir' },
     { num: summary.success - summary.successWithDirectory, lbl: t('sumNonDir'), cls: 's-success' },
     { num: summary.networkError + summary.timeout, lbl: t('sumNetErr'), cls: 's-neterr' },
     { num: summary.accessError + summary.serverError + summary.parseError, lbl: t('sumOther'), cls: 's-fail' },
@@ -111,7 +111,7 @@ function groupResults(results) {
 
   for (const r of results) {
     let key;
-    if (r.status === 'success' && r.isDirectory) key = 'success_dir';
+    if (r.history || (r.status === 'success' && r.isDirectory)) key = 'success_dir';
     else if (r.status === 'success') key = 'success_nondir';
     else key = r.status;
 
@@ -170,6 +170,9 @@ function createGroupElement(group, selectable) {
           </td>
           <td class="cell-chapter ${item.lastChapter ? '' : 'na'}">
             ${item.lastChapter ? escapeHtml(item.lastChapter) : escapeHtml(item.message || '\u2014')}
+            ${item.history ? `<span class="history-warning ${item.status === 'not_found' ? 'missing' : ''}" title="${escapeHtml(historyDetails(item))}">${escapeHtml(historyWarning(item))}</span>` : ''}
+            ${selectable && item.isDirectory && item.lastChapter ? (item.protectionReleased ? t('released') :
+              `<button class="release-directory" data-release-url="${escapeHtml(item.url)}">${t('releaseDirectory')}</button>`) : ''}
             ${isUpdated ? `<span class="chapter-new-badge" title="${escapeHtml(item.previousChapter || '')}">${t('chapterNew')}</span>` : ''}
           </td>
         </tr>`;
@@ -207,6 +210,7 @@ function generateTextReport(data) {
     for (const item of group.items) {
       lines.push(`  ${t('txtBookmark', [item.bookmarkName])}`);
       lines.push(`  ${t('txtTitle', [item.pageTitle || '\u2014'])}`);
+      if (item.history) lines.push(`  ${historyWarning(item)} · ${historyDetails(item)}`);
       lines.push(`  ${t('txtLast', [item.lastChapter || item.message || '\u2014'])}`);
       if (item.chapterChanged && item.previousChapter) {
         lines.push(`  ${t('txtPrevChapter', [item.previousChapter])}`);
@@ -221,6 +225,12 @@ function generateTextReport(data) {
     lines.push('='.repeat(60));
     lines.push(t('cleanupTitle'));
     lines.push('='.repeat(60));
+    for (const [key, label] of [['unavailable', 'unavailable'], ['historyIssues', 'historyIssues']]) {
+      const items = data.cleanup[key] || [];
+      if (!items.length) continue;
+      lines.push(`\n【${t(label)}】(${items.length})`);
+      for (const item of items) lines.push(`  ${item.bookmarkName} — ${item.message || item.url}`);
+    }
     if ((data.cleanup.deadLinks || []).length > 0) {
       lines.push(`\n【${t('cleanDead')}】(${t('itemsCount', [String(data.cleanup.deadLinks.length)])})`);
       for (const item of data.cleanup.deadLinks) {

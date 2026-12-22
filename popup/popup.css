@@ -720,3 +720,12 @@ tr.chapter-updated {
 tr.chapter-updated:hover {
   background: #fef3cd;
 }
+
+.history-warning {
+  display: block;
+  white-space: normal;
+  color: #a55305;
+  font-size: 12px;
+  cursor: help;
+}
+.history-warning.missing { color: #ba2727; }

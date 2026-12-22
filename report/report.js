@@ -258,3 +258,23 @@ function updateFilterBtn() {
   filterUpdatedBtn.textContent = filterUpdated ? t('showAll') : t('filterUpdated');
   filterUpdatedBtn.classList.toggle('active', filterUpdated);
 }
+
+document.addEventListener('click', async event => {
+  const button = event.target.closest('[data-release-url]');
+  if (!button || !confirm(t('releaseConfirm'))) return;
+  button.disabled = true;
+  try {
+    const url = button.dataset.releaseUrl;
+    const response = await chrome.runtime.sendMessage({ action: 'releaseDirectory', url });
+    if (response?.error) throw new Error(response.error);
+    for (const item of currentResults.results) {
+      if (item.url === url) item.protectionReleased = true;
+    }
+    for (const control of document.querySelectorAll('[data-release-url]')) {
+      if (control.dataset.releaseUrl === url) control.replaceWith(t('released'));
+    }
+  } catch (error) {
+    button.disabled = false;
+    alert(error.message);
+  }
+});

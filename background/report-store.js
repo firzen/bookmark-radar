@@ -2,9 +2,6 @@
 // 报告数据的组装与存储：摘要统计、报告构建、删除修剪、重扫合并、
 // 中断时的部分报告。死链状态清单与构建逻辑只在本文件维护一份。
 
-// 归入「死链 / 无法访问」清理组的状态
-const DEAD_LINK_STATUSES = ['network_error', 'server_error', 'access_denied', 'not_found'];
-
 /**
  * 根据报告数据刷新工具栏角标：显示章节有更新的书签数量。
  * 绿色数字角标，超过 99 显示 99+；无报告或数量为 0 时清空角标。
@@ -30,6 +27,7 @@ async function refreshChapterUpdateBadge() {
 function buildSummary(results) {
   const summary = {
     total: results.length,
+    historyCount: 0,
     success: 0,
     successWithDirectory: 0,
     networkError: 0,
@@ -41,6 +39,7 @@ function buildSummary(results) {
   };
 
   for (const r of results) {
+    if (r.history) { summary.historyCount++; continue; }
     switch (r.status) {
       case 'success':
         summary.success++;
@@ -77,8 +76,10 @@ function buildSummary(results) {
  */
 function buildCleanup(results, duplicates, emptyFolders) {
   return {
-    deadLinks: results.filter((r) => DEAD_LINK_STATUSES.includes(r.status)),
-    timeouts: results.filter((r) => r.status === 'timeout'),
+    deadLinks: results.filter(r => cleanupCategory(r) === 'deadLinks'),
+    unavailable: results.filter(r => cleanupCategory(r) === 'unavailable'),
+    historyIssues: results.filter(r => cleanupCategory(r) === 'historyIssues'),
+    timeouts: results.filter(r => cleanupCategory(r) === 'timeouts'),
     duplicates: duplicates || [],
     emptyFolders: emptyFolders || [],
   };
@@ -123,59 +124,30 @@ async function pruneScanResults(ids) {
 
   // 清理列表同步：重复组删到只剩 1 份时不再算重复
   const cleanup = scanResults.cleanup || {};
-  cleanup.deadLinks = (cleanup.deadLinks || []).filter((i) => !idSet.has(i.bookmarkId));
-  cleanup.timeouts = (cleanup.timeouts || []).filter((i) => !idSet.has(i.bookmarkId));
   cleanup.duplicates = (cleanup.duplicates || [])
     .map((g) => g.filter((bm) => !idSet.has(bm.id)))
     .filter((g) => g.length > 1);
   cleanup.emptyFolders = (cleanup.emptyFolders || []).filter((f) => !idSet.has(f.id));
-  scanResults.cleanup = cleanup;
+  scanResults.cleanup = buildCleanup(results, cleanup.duplicates, cleanup.emptyFolders);
 
   const updates = { scanResults };
 
-  // 已删 URL 的缓存一并清除（重新添加书签后重扫不会命中旧结果）
-  const resultCache = data.resultCache || {};
-  let cacheChanged = false;
+  const remaining = new Set(results.map(r => r.url));
+  const { chapterSnapshot = {} } = await chrome.storage.local.get('chapterSnapshot');
   for (const r of removed) {
-    if (!r.url) continue;
-    // 归一化键与旧版原始 URL 键都清掉
-    for (const key of [cacheKey(r.url), r.url]) {
-      if (resultCache[key]) {
-        delete resultCache[key];
-        cacheChanged = true;
+    if (!r.url || remaining.has(r.url)) continue;
+    for (const name of ['resultCache', 'directoryCache']) {
+      const cache = data[name] || {};
+      for (const key of [r.url, r.url.replace(/\/+$/, '')]) {
+        if (cache[key]?.result?.url === r.url) {
+          delete cache[key];
+          updates[name] = cache;
+        }
       }
     }
+    delete chapterSnapshot[r.url];
   }
-  if (cacheChanged) updates.resultCache = resultCache;
-
-  // 同步清除目录缓存中已删书签的条目
-  const directoryCache = data.directoryCache || {};
-  let dirCacheChanged = false;
-  for (const r of removed) {
-    if (!r.url) continue;
-    for (const key of [cacheKey(r.url), r.url]) {
-      if (directoryCache[key]) {
-        delete directoryCache[key];
-        dirCacheChanged = true;
-      }
-    }
-  }
-  if (dirCacheChanged) updates.directoryCache = directoryCache;
-
-  // 同步清除章节快照中已删书签的条目
-  const snapshotData = await chrome.storage.local.get('chapterSnapshot');
-  const snapshot = snapshotData.chapterSnapshot || {};
-  let snapshotChanged = false;
-  for (const r of removed) {
-    if (!r.url) continue;
-    const key = cacheKey(r.url);
-    if (snapshot[key]) {
-      delete snapshot[key];
-      snapshotChanged = true;
-    }
-  }
-  if (snapshotChanged) updates.chapterSnapshot = snapshot;
-
+  updates.chapterSnapshot = chapterSnapshot;
   await chrome.storage.local.set(updates);
 
   // 已删条目可能包含章节更新项，同步刷新角标数字
@@ -187,11 +159,18 @@ async function pruneScanResults(ids) {
  */
 async function mergeRescanResults(newResults, tree) {
   if (newResults.size === 0) return;
-  const data = await chrome.storage.local.get(['scanResults', 'resultCache', 'directoryCache']);
+  const data = await chrome.storage.local.get('scanResults');
   const old = data.scanResults;
   if (!old) return;
 
-  const results = old.results.map((r) => newResults.get(r.url) || r);
+  await updateSnapshotForRescan(newResults);
+  const bookmarks = new Map(flattenBookmarks(tree || []).map(b => [b.id, b]));
+  const results = old.results.map(r => {
+    const next = newResults.get(r.url);
+    if (!next) return r;
+    const bm = bookmarks.get(r.bookmarkId);
+    return bm?.url === r.url ? forBookmark(next, bm) : next;
+  });
   // 旧报告里没有的书签（如部分报告遗漏）追加到末尾
   const known = new Set(old.results.map((r) => r.url));
   for (const [url, result] of newResults) {
@@ -203,44 +182,11 @@ async function mergeRescanResults(newResults, tree) {
     timestamp: new Date().toISOString(),
     results,
     summary: buildSummary(results),
-    cleanup: {
-      deadLinks: results.filter((r) => DEAD_LINK_STATUSES.includes(r.status)),
-      timeouts: results.filter((r) => r.status === 'timeout'),
-      duplicates: old.cleanup ? old.cleanup.duplicates : (tree ? findDuplicates(tree) : []),
-      emptyFolders: old.cleanup ? old.cleanup.emptyFolders : (tree ? findEmptyFolders(tree) : []),
-    },
+    total: old.partial ? old.total : results.length,
+    cleanup: buildCleanup(results, tree ? findDuplicates(tree) : old.cleanup?.duplicates,
+      tree ? findEmptyFolders(tree) : old.cleanup?.emptyFolders),
   };
-
-  // 同步更新缓存：重扫结果必须写回 resultCache / directoryCache，
-  // 否则下次正常扫描会命中旧缓存（如旧版误判的非目录结果），覆盖重扫结论
-  const resultCache = data.resultCache || {};
-  const directoryCache = data.directoryCache || {};
-  let cacheChanged = false;
-
-  for (const [url, result] of newResults) {
-    const key = cacheKey(url);
-    if (isCacheable(result)) {
-      resultCache[key] = { result, checkedAt: Date.now() };
-    } else {
-      // 不可缓存的结果（目录页/超时/验证页等）：清除旧缓存，
-      // 避免下次正常扫描命中残留的旧非目录结果
-      if (resultCache[key]) delete resultCache[key];
-    }
-    if (result.isDirectory) {
-      directoryCache[key] = { result, checkedAt: Date.now() };
-    }
-    cacheChanged = true;
-  }
-
-  const updates = { scanResults: reportData };
-  if (cacheChanged) {
-    updates.resultCache = resultCache;
-    updates.directoryCache = directoryCache;
-  }
-  await chrome.storage.local.set(updates);
-
-  // 同步更新章节快照（对比标记变更）
-  await updateSnapshotForRescan(newResults);
+  await chrome.storage.local.set({ scanResults: reportData });
 }
 
 /**
@@ -263,26 +209,16 @@ async function finalizePartialReport(completedResults, startTime = scanState.sta
     }
 
     // 尚未轮到的书签用缓存补齐
-    const cachedData = await chrome.storage.local.get(['resultCache', 'directoryCache']);
-    const resultCache = cachedData.resultCache || {};
-    const directoryCache = cachedData.directoryCache || {};
-
+    const cache = await loadScanCache();
     const results = [];
     for (const bookmark of bookmarks) {
       const finished = byUrl.get(bookmark.url);
       if (finished) {
-        results.push(finished);
+        results.push(forBookmark(finished, bookmark));
         continue;
       }
-      // 兼容旧版以原始 URL 为键的缓存
-      const cached = resultCache[cacheKey(bookmark.url)] || resultCache[bookmark.url];
-      if (cached) {
-        results.push(cached.result);
-        continue;
-      }
-      // 目录页不参与 resultCache，用独立的 directoryCache 兜底
-      const dirCached = directoryCache[cacheKey(bookmark.url)] || directoryCache[bookmark.url];
-      if (dirCached) results.push(dirCached.result);
+      const fallback = cachedFallback(cache, bookmark);
+      if (fallback) results.push(fallback);
     }
 
     const reportData = buildReportData(results, {
@@ -300,4 +236,18 @@ async function finalizePartialReport(completedResults, startTime = scanState.sta
     console.error('生成部分报告失败:', e);
     notifyScanComplete();
   }
+}
+
+// 取消保护保留本次报告，下一次扫描重新判定。
+async function releaseDirectory(url) {
+  const { directoryCache, resultCache } = await loadScanCache();
+  const { scanResults, chapterSnapshot = {} } = await chrome.storage.local.get(['scanResults', 'chapterSnapshot']);
+  if (!scanResults) return;
+  delete directoryCache[url];
+  delete resultCache[url];
+  delete chapterSnapshot[url];
+  for (const r of scanResults.results) {
+    if (r.url === url) r.protectionReleased = true;
+  }
+  await chrome.storage.local.set({ directoryCache, resultCache, chapterSnapshot, scanResults });
 }
