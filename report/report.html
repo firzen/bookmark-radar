@@ -41,6 +41,8 @@
   <section id="progressSection" class="progress-section hidden">
     <div class="progress-info">
       <span id="progressText" data-i18n="preparing">准备中...</span>
+      <button id="stopBtn" class="btn-stop" data-i18n="stop"></button>
+      <span id="elapsed"></span>
       <span id="progressCount">0 / 0</span>
     </div>
     <div class="progress-bar">
@@ -53,6 +55,13 @@
   <section id="reportSection" class="report-section hidden">
     <!-- 内容分析：摘要 + 状态分组（勾选可重扫/删除） -->
     <div class="summary-bar" id="summaryBar"></div>
+    <div class="report-tools">
+      <input type="search" id="search">
+      <button id="selectVisible" class="btn-ghost" data-i18n="selectAll"></button>
+      <button id="clearSelection" class="btn-ghost" data-i18n="clearSelection"></button>
+      <span id="selectionInfo" role="status"></span>
+    </div>
+    <p id="noMatches" hidden data-i18n="noMatches"></p>
     <div id="groupContainer"></div>
   </section>
 
@@ -80,6 +89,7 @@
     <form method="dialog"><button data-i18n="closeDetails"></button></form>
   </dialog>
   <script src="../shared/i18n.js"></script>
+  <script src="../shared/scan-ui.js"></script>
   <script src="../shared/renderer.js"></script>
   <script src="report.js"></script>
 </body>

@@ -75,6 +75,14 @@
 
 **Latest chapter selection** favors the main series. The scanner uses consecutive numbers and common link patterns to filter isolated high numbers. Extras remain eligible when no regular chapters exist. Switching from an extra to the main series resets the baseline without an update badge.
 
+## Filtering, selection and recovery
+
+Click a summary card to filter by status. Search bookmark names, URLs, page titles and chapters. Shift selection and **Select visible** include only rows in expanded groups that match the filters. Hidden selections remain active for deletion and rescanning. Check the hidden count before deleting. Rescans skip folders and check each URL once.
+
+The popup lists updates first, followed by entries with historical chapters and a failed check. Both views remember concurrency and timeout settings, show elapsed time and cache hits, and let you stop a scan.
+
+The extension saves new results every 10 URLs or 3 seconds and saves the remainder on manual stop. After an unexpected shutdown it rebuilds a partial report from saved batches and caches. Rescan the last unsaved batch. If recovery fails, the extension keeps the checkpoint and retries before the next scan.
+
 ## Batch deletion and blog archives
 
 Deletion runs once per ID. The report counts deleted, missing and failed items separately. Failed items stay selected with an explanation. Only empty folders can be deleted. Chapter detection skips blog archives, calendars and date-only labels. Scans discard date-only chapter histories and snapshots.
@@ -104,14 +112,15 @@ bookmark-radar/
 │   ├── static-parser.js       # Offscreen document management
 │   ├── checker.js             # Per-bookmark pipeline (static fetch → navigate → inject → challenge retry → fallback)
 │   ├── scan-runner.js         # Concurrency scheduling & progress (shared by full scan and rescan)
-│   ├── cache-store.js         # Directory protection and batched cache writes
+│   ├── cache-store.js         # Directory protection and cache storage
 │   └── report-store.js        # Report assembly and cleanup
 ├── offscreen/                 # Static HTML parsing
 ├── content/
 │   └── extractor.js           # Injected script (chapter extraction + directory recognition)
 ├── shared/
 │   ├── classifier.js          # Single source of truth for classification (challenge/error markers, cache rules)
-│   ├── renderer.js            # Shared report rendering (popup & report page)
+│   ├── renderer.js            # Report rendering and text export
+│   ├── scan-ui.js             # Shared scan controls
 │   └── i18n.js                # i18n helpers
 ├── popup/                     # Popup UI (scan controls + chapter quick list)
 ├── report/                    # Full report page (selective rescan + cleanup + export)
@@ -127,7 +136,7 @@ Load valid cache entries and count skipped bookmarks toward progress
     ↓
 Create N background tabs + collapsed tab group; uncached bookmarks grouped by host
     ↓
-Extract static HTTP chapters or load and inspect a real tab → batch cache writes
+Extract static HTTP chapters or load and inspect a real tab → checkpoint batches, then save caches at the end
     ↓
 Compare chapter snapshots → mark entries with new chapters as chapterChanged
     ↓

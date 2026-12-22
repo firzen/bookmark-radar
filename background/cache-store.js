@@ -39,21 +39,15 @@ async function loadScanCache() {
     await chrome.storage.local.set(updates);
   }
 
-  let count = 0;
-  let timer;
-  let writes = Promise.resolve();
+  // 扫描中由分块检查点保存进度。结束或恢复时只写一次有变动的缓存。
   const changed = new Set();
-  function flush() {
-    clearTimeout(timer);
-    timer = null;
-    if (!count) return writes;
+  async function flush() {
+    if (!changed.size) return;
     const batch = {};
-    if (changed.has('resultCache')) batch.resultCache = { ...resultCache };
-    if (changed.has('directoryCache')) batch.directoryCache = { ...directoryCache };
+    if (changed.has('resultCache')) batch.resultCache = resultCache;
+    if (changed.has('directoryCache')) batch.directoryCache = directoryCache;
+    await chrome.storage.local.set(batch);
     changed.clear();
-    count = 0;
-    writes = writes.then(() => chrome.storage.local.set(batch));
-    return writes;
   }
 
   function apply(raw) {
@@ -79,8 +73,6 @@ async function loadScanCache() {
       resultCache[key] = { result, checkedAt: time };
       changed.add('resultCache');
     }
-    if (changed.size && ++count >= 10) flush().catch(console.error);
-    else if (count && !timer) timer = setTimeout(() => flush().catch(console.error), 3000);
     return result;
   }
 

@@ -4,7 +4,22 @@
 // 依赖全局：loadTimeoutMs / humanVerifyEnabled（service-worker 定义），
 // shared/i18n.js 与 shared/classifier.js 中的函数。
 
-const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+// 停止时立即结束当前等待，正常结束时移除回调和定时器。
+function waitForScan(ms, task) {
+  if (scanState.shouldStop) return Promise.resolve(null);
+  let stop, timer;
+  const timeout = new Promise(resolve => {
+    stop = () => resolve(null);
+    scanStops.add(stop);
+    timer = setTimeout(stop, ms);
+  });
+  return (task ? Promise.race([task(), timeout]) : timeout).finally(() => {
+    clearTimeout(timer);
+    scanStops.delete(stop);
+  });
+}
+
+const delay = ms => waitForScan(ms);
 
 /**
  * 构造真实浏览器 UA。SW 默认 UA 含 ServiceWorker 字样、且缺少 Chrome 版本号
@@ -71,7 +86,6 @@ function navigateAndWaitForTabComplete(tabId, expectedUrl, timeoutMs = 30000, bl
       return /^https?:/.test(url);
     };
 
-    let sawTargetUrl = false;
     let targetDocumentStarted = false;
 
     const listener = async (updatedTabId, changeInfo) => {
@@ -80,7 +94,6 @@ function navigateAndWaitForTabComplete(tabId, expectedUrl, timeoutMs = 30000, bl
       // 看到目标 URL 表明后续即使跳转到其他地址，仍属于本次导航；
       // 途中被 301 改写（URL 与期望不同但已离开原页面）同样算。
       if (changeInfo.url && isPartOfThisNavigation(changeInfo.url)) {
-        sawTargetUrl = true;
         targetDocumentStarted = true;
       }
 
@@ -88,7 +101,6 @@ function navigateAndWaitForTabComplete(tabId, expectedUrl, timeoutMs = 30000, bl
         try {
           const tab = await chrome.tabs.get(tabId);
           if (isPartOfThisNavigation(tab.url) || isPartOfThisNavigation(tab.pendingUrl)) {
-            sawTargetUrl = true;
             targetDocumentStarted = true;
           }
         } catch (e) {
@@ -96,7 +108,7 @@ function navigateAndWaitForTabComplete(tabId, expectedUrl, timeoutMs = 30000, bl
         }
       }
 
-      if (changeInfo.status === 'complete' && sawTargetUrl && targetDocumentStarted) {
+      if (changeInfo.status === 'complete' && targetDocumentStarted) {
         cleanup();
         resolve(true);
       }
@@ -105,6 +117,7 @@ function navigateAndWaitForTabComplete(tabId, expectedUrl, timeoutMs = 30000, bl
     const cleanup = () => {
       if (resolved) return;
       resolved = true;
+      scanStops.delete(onBlocked);
       blockedSignal?.removeEventListener('abort', onBlocked);
       chrome.tabs.onUpdated.removeListener(listener);
       clearInterval(readyStatePoller);
@@ -144,6 +157,8 @@ function navigateAndWaitForTabComplete(tabId, expectedUrl, timeoutMs = 30000, bl
       cleanup();
       resolve(false);
     };
+    if (scanState.shouldStop || blockedSignal?.aborted) return onBlocked();
+    scanStops.add(onBlocked);
     blockedSignal?.addEventListener('abort', onBlocked);
     chrome.tabs.onUpdated.addListener(listener);
 
@@ -187,10 +202,7 @@ function injectExtractor(tabId, timeoutMs = 15000) {
     return callExistingExtractor();
   };
 
-  return Promise.race([
-    run(),
-    new Promise((resolve) => setTimeout(() => resolve(null), timeoutMs)),
-  ]);
+  return waitForScan(timeoutMs, run);
 }
 
 /**
@@ -221,10 +233,13 @@ async function resolveHttpRedirects(url) {
     // 仅对 http 地址用 manual 单跳：http→https 的跳转响应直接取 Location，
     // 避免对 https 目标重复发起请求（也避免无谓的证书校验）
     if (!/^http:/i.test(current)) break;
+    if (scanState.shouldStop) break;
     let resp;
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    scanStops.add(cancel);
+    const timer = setTimeout(cancel, 10000);
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 10000);
       resp = await fetch(current, {
         redirect: 'manual',
         credentials: 'omit',
@@ -233,9 +248,11 @@ async function resolveHttpRedirects(url) {
         // UA 返回 567，导致拿不到 301 的 Location
         headers: { 'User-Agent': browserLikeUserAgent() },
       });
-      clearTimeout(timer);
     } catch (e) {
       return { url: current, hops: hop, failed: true };
+    } finally {
+      clearTimeout(timer);
+      scanStops.delete(cancel);
     }
     const location = resp.headers.get('location');
     // manual 模式下跳转响应可能是 3xx，也可能是 opaqueredirect（status 0）
@@ -262,11 +279,14 @@ async function fetchAndAnalyze(bookmark, noteResponse = () => {}) {
     ? (await resolveHttpRedirects(bookmark.url)).url
     : bookmark.url;
 
+  if (scanState.shouldStop) return { status: 'error', fetchFailed: true };
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  scanStops.add(cancel);
+  const timer = setTimeout(cancel, Math.min(loadTimeoutMs, 25000));
   try {
-    const controller = new AbortController();
     // Chrome 会终止超过 30 秒仍未收到响应的扩展 SW fetch；留出 5 秒余量，
     // 让 AbortController 先收口并回到标签页诊断路径。
-    const timer = setTimeout(() => controller.abort(), Math.min(loadTimeoutMs, 25000));
     const resp = await fetch(targetUrl, {
       redirect: 'follow',
       credentials: 'omit',
@@ -274,8 +294,6 @@ async function fetchAndAnalyze(bookmark, noteResponse = () => {}) {
       // SW 默认 UA 会被部分站点的反爬直接拒绝（如 51cto/EdgeOne 返回 567）
       headers: { 'User-Agent': browserLikeUserAgent() },
     });
-    clearTimeout(timer);
-
     noteResponse(resp.status);
     const buf = await resp.arrayBuffer();
     // 先用 latin1 无损解码嗅探 charset，再按真实 charset 重新解码（老 http 站点常用 gbk 等）
@@ -332,6 +350,9 @@ async function fetchAndAnalyze(bookmark, noteResponse = () => {}) {
     // 优先用标签页导航侧捕获的具体 net 错误码（由调用方传入的 message 覆盖），
     // 拿不到才用 fetch 的含糊报错
     return { status: 'network_error', fetchFailed: true, message: `${t('netErrorPrefix')}${t('staticFetchSuffix')}：${e.message || 'Failed to fetch'}`, targetUrl };
+  } finally {
+    clearTimeout(timer);
+    scanStops.delete(cancel);
   }
 }
 
@@ -349,7 +370,7 @@ async function isTabOnErrorPage(tabId) {
 }
 
 // 每个工作标签独立等待。停止扫描时同时唤醒所有等待中的标签。
-const challengeStops = new Set();
+const scanStops = new Set();
 
 async function resolveChallenge(tabId, extracted, httpTarget = '', looped = () => false) {
   if ((!httpTarget && extracted.status !== 'cf_challenge') || scanState.shouldStop) return extracted;
@@ -357,7 +378,7 @@ async function resolveChallenge(tabId, extracted, httpTarget = '', looped = () =
   const deadline = Date.now() + loadTimeoutMs;
   let stop;
   const stopped = new Promise(resolve => { stop = () => resolve(null); });
-  challengeStops.add(stop);
+  scanStops.add(stop);
   try {
     if (httpTarget || humanVerifyEnabled) await Promise.race([activateTabForChallenge(tabId), stopped]);
     while (!scanState.shouldStop && !looped() && Date.now() < deadline) {
@@ -397,7 +418,7 @@ async function resolveChallenge(tabId, extracted, httpTarget = '', looped = () =
     }
     return extracted;
   } finally {
-    challengeStops.delete(stop);
+    scanStops.delete(stop);
   }
 }
 
@@ -524,7 +545,7 @@ async function checkUrlPipeline(bookmark, target, tabId) {
       // 只探测 HTTPS 连接。任何 HTTP 响应（包括 405）都证明连接已建立。
       const controller = new AbortController();
       const cancel = () => controller.abort();
-      challengeStops.add(cancel);
+      scanStops.add(cancel);
       const timer = setTimeout(cancel, Math.min(5000, loadTimeoutMs));
       try {
         await fetch(navTarget.replace(/^http:/i, 'https:'), {
@@ -534,7 +555,7 @@ async function checkUrlPipeline(bookmark, target, tabId) {
         httpsFailed = error.name !== 'AbortError';
       } finally {
         clearTimeout(timer);
-        challengeStops.delete(cancel);
+        scanStops.delete(cancel);
       }
     }
     const status = blockedHttpStatus(staticResult, httpsFailed);
@@ -547,6 +568,7 @@ async function checkUrlPipeline(bookmark, target, tabId) {
   try {
     // 导航并等待本次导航对应的文档完成，避免读取复用标签页中的上一页。
     const loaded = await navigateAndWaitForTabComplete(tabId, navTarget, loadTimeoutMs, blocked.signal);
+    if (scanState.shouldStop) throw new Error('SCAN_STOPPED');
     if (blocked.signal.aborted) return await handleBlock();
 
     if (!loaded) {
@@ -571,6 +593,7 @@ async function checkUrlPipeline(bookmark, target, tabId) {
       injectErrMsg = (e && e.message) || String(e);
     }
 
+    if (scanState.shouldStop) throw new Error('SCAN_STOPPED');
     if (blocked.signal.aborted) return await handleBlock();
     if (results === null || injectFailed) {
       // 「Frame with ID 0 is showing error page」是 Chrome 的明确信号：

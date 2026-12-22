@@ -15,21 +15,15 @@ async function openParser() {
 
 async function parseStaticDirectory(html, url) {
   if (!chrome.offscreen || !html || scanState.shouldStop) return null;
-  let timer;
   try {
     parserReady ||= openParser();
     const response = parserReady.then(() =>
       chrome.runtime.sendMessage({ target: 'directoryParser', html, url }));
-    return await Promise.race([
-      response,
-      new Promise(resolve => { timer = setTimeout(() => resolve(null), Math.min(5000, loadTimeoutMs)); }),
-    ]);
+    return await waitForScan(Math.min(5000, loadTimeoutMs), () => response);
   } catch {
     // 创建失败、页面关闭或响应过大时交给真实标签页。
     parserReady = undefined;
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }
 

@@ -33,10 +33,8 @@ function createScanChecker(hosts, cancelled) {
       if (!shouldRetryScan(result)) break;
       scanState.currentBookmark = t('retryProgress', [bookmark.title, String(seconds)]);
       sendProgressUpdate();
-      for (let i = 0; i < seconds * 5; i++) {
-        if (cancelled()) throw new Error('SCAN_STOPPED');
-        await delay(200);
-      }
+      await delay(seconds * 1000);
+      if (cancelled()) throw new Error('SCAN_STOPPED');
       result = await visit(bookmark);
       retries++;
     }

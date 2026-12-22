@@ -124,18 +124,19 @@ body {
   color: #92400e;
 }
 
-/* 筛选模式：隐藏非更新行，并折叠空分组 */
-#reportSection.filter-updated-active .group-section {
-  display: none;
-}
-
-#reportSection.filter-updated-active .group-section:has(tr[data-chapter-updated]) {
-  display: block;
-}
-
-#reportSection.filter-updated-active .group-section tr:not([data-chapter-updated]) {
-  display: none;
-}
+.header-actions, .report-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.header-actions { margin-top: 8px; }
+.btn-ghost:disabled { opacity: .5; cursor: not-allowed; }
+.report-tools { padding: 0 12px 12px; }
+#search { flex: 1 1 240px; min-width: 0; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; }
+#selectionInfo, #noMatches { color: #475569; font-size: 13px; }
+#noMatches { padding: 24px; text-align: center; }
+.summary-card { border: 1px solid transparent; cursor: pointer; }
+.summary-card:hover, .summary-card[aria-pressed=true] { border-color: #3b82f6; background: #eff6ff; }
+.summary-card .lbl { color: #475569; font-size: 12px; }
+.progress-info { align-items: center; flex-wrap: wrap; gap: 8px; }
+.confirm-msg { white-space: pre-line; }
+[hidden] { display: none !important; }
 
 .release-directory,
 .directory-released {

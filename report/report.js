@@ -3,11 +3,6 @@
 // 报告渲染逻辑见 shared/renderer.js
 
 const reportMeta = document.getElementById('reportMeta');
-const progressSection = document.getElementById('progressSection');
-const progressText = document.getElementById('progressText');
-const progressCount = document.getElementById('progressCount');
-const progressFill = document.getElementById('progressFill');
-const currentBookmark = document.getElementById('currentBookmark');
 const copyBtn = document.getElementById('copyBtn');
 const exportBtn = document.getElementById('exportBtn');
 const refreshBtn = document.getElementById('refreshBtn');
@@ -22,28 +17,33 @@ let currentResults = null;
 let rescanning = false; // 重扫进行中，禁用重扫按钮
 let filterUpdated = false; // 「仅显示更新」筛选状态
 
-// 记住上次选择的并发数
-rescanConcurrency.addEventListener('change', () => {
-  chrome.storage.local.set({ lastConcurrency: parseInt(rescanConcurrency.value, 10) });
-});
-chrome.storage.local.get('lastConcurrency').then((data) => {
-  if (data.lastConcurrency) rescanConcurrency.value = String(data.lastConcurrency);
-});
+const readOptions = scanOptionsFor(rescanConcurrency, rescanTimeout);
+const search = el('search');
+const selected = new Set();
+const items = new Map();
+let visible = [];
+let anchor = null;
+let groups = '';
+let hiddenCount = 0;
+let rescanUrls = new Set();
 
-// 静态文案按浏览器语言填充
 applyI18n();
+search.placeholder = t('searchReport');
+search.setAttribute('aria-label', search.placeholder);
 
-init();
+function showError(message) {
+  deleteStatus.hidden = false;
+  deleteStatus.textContent = message;
+}
 
 async function init() {
-  // 若扫描正在进行，显示进度横幅
   const status = await chrome.runtime.sendMessage({ action: 'getScanStatus' });
-  if (status && status.isScanning) {
+  if (status?.error) showError(status.error);
+  if (status?.isScanning) {
     rescanning = true;
-    showProgress(status.progress, status.total, status.currentBookmark);
+    showProgress(status);
   }
-
-  load();
+  await load();
 }
 
 // 从 storage 读取最新报告并渲染
@@ -57,51 +57,43 @@ async function load() {
   if (currentResults.partial) meta.push(t('partialHint'));
   reportMeta.textContent = meta.join(' · ');
 
-  renderReport(currentResults, { selectable: true });
-  lastCheckIndex = -1; // 重渲染后旧锚点失效
-  updateRescanBtn();
-  updateFilterBtn();
-  // 筛选状态在重渲染后恢复
-  if (filterUpdated) applyFilterUpdated(true);
-
-  // 无更新条目时隐藏筛选按钮
-  const hasUpdates = currentResults.results && currentResults.results.some((r) => r.chapterChanged);
-  filterUpdatedBtn.style.display = hasUpdates ? '' : 'none';
-  if (!hasUpdates) {
-    filterUpdated = false;
-    applyFilterUpdated(false);
+  renderReport(currentResults);
+  const old = new Map([...selected].map(id => [id, items.get(id)]));
+  items.clear();
+  for (const box of document.querySelectorAll('.rescan-check')) {
+    const { id, url = '' } = box.dataset;
+    const title = box.getAttribute('aria-label');
+    if (!items.has(id)) items.set(id, { id, url, title, boxes: [] });
+    items.get(id).boxes.push(box);
+    const row = box.closest('tr');
+    box.searchText = [title, url, row.querySelector('.cell-title').title,
+      row.querySelector('.chapter-value').textContent].join(' ').toLowerCase();
   }
+  for (const id of selected) {
+    const item = items.get(id);
+    if (!item || old.get(id)?.url !== item.url || old.get(id)?.title !== item.title) selected.delete(id);
+  }
+  filterUpdatedBtn.hidden = !currentResults.results.some(r => r.chapterChanged);
+  if (filterUpdatedBtn.hidden) filterUpdated = false;
+  if (![...el('summaryBar').children].some(card => card.dataset.groups === groups)) groups = '';
+  applyFilters();
 }
 
-// 实时消息：进度 / 完成 / 出错
-chrome.runtime.onMessage.addListener((message) => {
+chrome.runtime.onMessage.addListener(message => {
   if (message.type === 'scanProgress') {
-    rescanning = true;
-    showProgress(message.progress, message.total, message.currentBookmark);
-    updateRescanBtn(); // 扫描进行中立即禁用重扫/删除按钮
-  } else if (message.type === 'scanComplete') {
+    if (!rescanning) {
+      rescanning = true;
+      updateButtons();
+    }
+    showProgress(message);
+  } else if (['scanComplete', 'scanError'].includes(message.type)) {
     rescanning = false;
     hideProgress();
-    load();
-  } else if (message.type === 'scanError') {
-    rescanning = false;
-    hideProgress();
-    load();
+    updateButtons();
+    if (message.error) showError(message.error);
+    load().catch(e => showError(e.message));
   }
 });
-
-function showProgress(progress, total, bookmark) {
-  progressSection.classList.remove('hidden');
-  const pct = total > 0 ? Math.round((progress / total) * 100) : 0;
-  progressFill.style.width = `${pct}%`;
-  progressCount.textContent = `${progress} / ${total}`;
-  progressText.textContent = progress === 0 ? t('preparing') : t('scanningPct', [String(pct)]);
-  currentBookmark.textContent = bookmark ? t('checking', [bookmark]) : '';
-}
-
-function hideProgress() {
-  progressSection.classList.add('hidden');
-}
 
 // 复制文本
 copyBtn.addEventListener('click', () => {
@@ -129,66 +121,123 @@ exportBtn.addEventListener('click', () => {
 // 刷新
 refreshBtn.addEventListener('click', load);
 
-// --- 勾选重扫：忽略缓存重新扫描勾选的书签 ---
-
-// 勾选变化时更新按钮文案/状态（事件委托，重渲染后依然有效）
-// 注：此监听注册在下方 click 监听之前，Shift 区间勾选触发的原生切换 change 会先被这里吞掉
-let suppressNativeToggle = false;
-document.addEventListener('change', (e) => {
-  if (suppressNativeToggle) {
-    suppressNativeToggle = false;
-    return;
+function applyFilters() {
+  const query = search.value.trim().toLowerCase();
+  const allowed = groups.split(' ');
+  for (const card of el('summaryBar').children) {
+    card.setAttribute('aria-pressed', String(card.dataset.groups === groups));
   }
-  if (e.target.classList.contains('rescan-check')) updateRescanBtn();
+  filterUpdatedBtn.textContent = filterUpdated ? t('showAll') : t('filterUpdated');
+  filterUpdatedBtn.classList.toggle('active', filterUpdated);
+  filterUpdatedBtn.setAttribute('aria-pressed', String(filterUpdated));
+  visible = [];
+  anchor = null;
+  let matches = 0;
+  for (const section of el('groupContainer').children) {
+    const enabled = !groups || allowed.includes(section.dataset.group);
+    const collapsed = section.querySelector('.group-body').classList.contains('collapsed');
+    let count = 0;
+    for (const box of section.querySelectorAll('.rescan-check')) {
+      const row = box.closest('tr');
+      row.hidden = !enabled || (filterUpdated && !row.dataset.chapterUpdated) || !box.searchText.includes(query);
+      if (row.hidden) continue;
+      count++;
+      if (!collapsed) visible.push(box);
+    }
+    section.hidden = !count;
+    section.querySelector('.group-count').textContent = t('itemsCount', [String(count)]);
+    matches += count;
+  }
+  el('noMatches').hidden = !!matches;
+  syncSelection();
+}
+
+el('summaryBar').addEventListener('click', event => {
+  const card = event.target.closest('[data-groups]');
+  if (!card) return;
+  groups = card.dataset.groups;
+  filterUpdated = false;
+  applyFilters();
+});
+filterUpdatedBtn.addEventListener('click', () => {
+  filterUpdated = !filterUpdated;
+  groups = '';
+  applyFilters();
+});
+search.addEventListener('input', applyFilters);
+
+function setSelected(box, checked) {
+  const id = box.dataset.id;
+  if (checked) selected.add(id);
+  else selected.delete(id);
+}
+
+el('groupContainer').addEventListener('click', event => {
+  if (event.target.closest('.group-header')) return applyFilters();
+  const box = event.target.closest('.rescan-check');
+  if (!box || !visible.includes(box)) return;
+  if (event.shiftKey && anchor) {
+    event.preventDefault();
+    const a = visible.indexOf(anchor);
+    const b = visible.indexOf(box);
+    const checked = selected.has(anchor.dataset.id);
+    for (let i = Math.min(a, b); i <= Math.max(a, b); i++) setSelected(visible[i], checked);
+    // Chromium 在 click 后还会切换勾选状态。
+    setTimeout(syncSelection, 0);
+  } else {
+    setSelected(box, box.checked);
+  }
+  anchor = box;
+  syncSelection();
 });
 
-// Shift + 点击：区间勾选（从上一次点击的复选框到当前，状态跟随锚点）
-// 注意：Chromium 对 Shift+点击 checkbox 会在 JS 处理后强制执行一次原生切换，
-// preventDefault 也无法取消（已实测），因此需在切换完成后回写被点击框的状态
-let lastCheckIndex = -1;
-document.addEventListener('click', (e) => {
-  const cb = e.target instanceof Element ? e.target.closest('.rescan-check') : null;
-  if (!cb) return;
-  const boxes = Array.from(document.querySelectorAll('.rescan-check'));
-  const idx = boxes.indexOf(cb);
-
-  if (e.shiftKey) {
-    e.preventDefault(); // 阻止文本选中
-    suppressNativeToggle = true; // 忽略紧随其后由原生切换触发的 change，避免计数抖动
-    const anchor = lastCheckIndex >= 0 && lastCheckIndex < boxes.length ? lastCheckIndex : idx;
-    const [a, b] = anchor <= idx ? [anchor, idx] : [idx, anchor];
-    const state = boxes[anchor].checked; // 区间状态跟随锚点（锚点未勾则区间取消勾选）
-    for (let i = a; i <= b; i++) boxes[i].checked = state;
-    setTimeout(() => {
-      cb.checked = state; // 原生切换发生在 JS 逻辑之后，回写修正被点击框
-      updateRescanBtn();
-    }, 0);
-  }
-  lastCheckIndex = idx;
+el('selectVisible').addEventListener('click', () => {
+  for (const box of visible) setSelected(box, true);
+  syncSelection();
+});
+el('clearSelection').addEventListener('click', () => {
+  selected.clear();
+  anchor = null;
+  syncSelection();
 });
 
-function updateRescanBtn() {
-  const n = selectedItems().length;
-  rescanBtn.disabled = deleting || rescanning || n === 0;
-  deleteBtn.disabled = deleting || rescanning || n === 0;
-  rescanConcurrency.disabled = rescanning;
-  rescanTimeout.disabled = rescanning;
-  rescanHumanVerify.disabled = rescanning;
-  rescanBtn.textContent = n > 0 ? t('rescanCount', [String(n)]) : t('rescanSelected');
-  deleteBtn.textContent = deleting ? t('deleting') : n > 0 ? t('deleteCount', [String(n)]) : t('deleteSelected');
+function syncSelection() {
+  const shown = new Set(visible.map(box => box.dataset.id));
+  rescanUrls = new Set();
+  hiddenCount = 0;
+  for (const item of items.values()) {
+    const checked = selected.has(item.id);
+    for (const box of item.boxes) if (box.checked !== checked) box.checked = checked;
+    if (!checked) continue;
+    if (!shown.has(item.id)) hiddenCount++;
+    if (item.url) rescanUrls.add(item.url);
+  }
+  el('selectionInfo').textContent = t('selectionInfo', [String(selected.size), String(hiddenCount)]);
+  el('selectVisible').disabled = !visible.length;
+  el('clearSelection').disabled = !selected.size;
+  updateButtons();
+}
+
+function updateButtons() {
+  const busy = deleting || rescanning;
+  rescanBtn.disabled = busy || !rescanUrls.size;
+  deleteBtn.disabled = busy || !selected.size;
+  rescanConcurrency.disabled = rescanTimeout.disabled = rescanHumanVerify.disabled = rescanning;
+  rescanBtn.textContent = rescanUrls.size ? t('rescanCount', [String(rescanUrls.size)]) : t('rescanSelected');
+  deleteBtn.textContent = deleting ? t('deleting') : selected.size ? t('deleteCount', [String(selected.size)]) : t('deleteSelected');
 }
 
 rescanBtn.addEventListener('click', async () => {
-  const urls = Array.from(document.querySelectorAll('.rescan-check:checked'))
-    .map((cb) => cb.dataset.url)
-    .filter(Boolean); // 空文件夹无 URL，不参与重扫
-  if (urls.length === 0 || rescanning) return;
+  if (rescanBtn.disabled) return;
   rescanning = true;
-  updateRescanBtn();
-  const concurrency = parseInt(rescanConcurrency.value, 10) || 1;
-  chrome.storage.local.set({ lastConcurrency: concurrency });
-  const timeout = parseInt(rescanTimeout.value, 10) || 30;
-  await chrome.runtime.sendMessage({ action: 'rescanBookmarks', urls, concurrency, timeout, humanVerify: rescanHumanVerify.checked });
+  updateButtons();
+  try {
+    await requestScan({ action: 'rescanBookmarks', urls: [...rescanUrls], ...readOptions(), humanVerify: rescanHumanVerify.checked });
+  } catch (error) {
+    rescanning = false;
+    updateButtons();
+    showError(error.message);
+  }
 });
 
 // --- 删除选中：复用同一套勾选框，弹层确认后批量删除书签/空文件夹 ---
@@ -200,21 +249,16 @@ let pendingDelete = [];
 let deleting = false;
 const deleteStatus = document.getElementById('deleteStatus');
 
-function selectedItems() {
-  const items = new Map();
-  for (const box of document.querySelectorAll('.rescan-check:checked')) {
-    const id = box.dataset.id;
-    if (id) items.set(id, { id, url: box.dataset.url || '',
-      title: box.closest('tr').querySelector('.cell-bookmark').textContent.trim() });
-  }
-  return [...items.values()];
-}
-
 deleteBtn.addEventListener('click', () => {
   if (deleting || rescanning) return;
-  pendingDelete = selectedItems();
+  pendingDelete = [...selected].map(id => {
+    const { title, url } = items.get(id);
+    return { id, title, url };
+  });
   if (!pendingDelete.length) return;
-  confirmMsg.textContent = t('confirmDelete', [String(pendingDelete.length)]);
+  const folders = pendingDelete.filter(item => !item.url).length;
+  confirmMsg.textContent = t('deleteDetails', [pendingDelete.length - folders, folders, hiddenCount].map(String))
+    + '\n' + t('confirmDelete', [String(pendingDelete.length)]);
   confirmOverlay.classList.remove('hidden');
 });
 
@@ -234,7 +278,7 @@ confirmOk.addEventListener('click', async () => {
   confirmOverlay.classList.add('hidden');
   if (!items.length || rescanning || deleting) return;
   deleting = true;
-  updateRescanBtn();
+  updateButtons();
   deleteStatus.hidden = true;
   try {
     const result = await chrome.runtime.sendMessage({ action: 'deleteBookmarks', items });
@@ -245,40 +289,17 @@ confirmOk.addEventListener('click', async () => {
     if (syncError) lines.push(t('deleteSyncError', [syncError]));
     else await load();
     const remaining = new Set(failed.map(item => item.id));
-    for (const box of document.querySelectorAll('.rescan-check')) {
-      box.checked = remaining.delete(box.dataset.id);
-    }
+    for (const id of selected) if (!remaining.has(id)) selected.delete(id);
+    syncSelection();
     deleteStatus.textContent = lines.join('\n');
   } catch (error) {
     deleteStatus.textContent = t('deleteFailed') + ' — ' + error.message;
   } finally {
     deleting = false;
     deleteStatus.hidden = false;
-    updateRescanBtn();
+    updateButtons();
   }
 });
-
-// --- 筛选「仅显示更新」 ---
-
-filterUpdatedBtn.addEventListener('click', () => {
-  filterUpdated = !filterUpdated;
-  applyFilterUpdated(filterUpdated);
-  updateFilterBtn();
-});
-
-function applyFilterUpdated(active) {
-  const reportSection = document.getElementById('reportSection');
-  if (active) {
-    reportSection.classList.add('filter-updated-active');
-  } else {
-    reportSection.classList.remove('filter-updated-active');
-  }
-}
-
-function updateFilterBtn() {
-  filterUpdatedBtn.textContent = filterUpdated ? t('showAll') : t('filterUpdated');
-  filterUpdatedBtn.classList.toggle('active', filterUpdated);
-}
 
 document.addEventListener('click', async event => {
   const button = event.target.closest('[data-release-url]');
@@ -309,3 +330,5 @@ document.addEventListener('click', event => {
   dialog.querySelector('pre').textContent = item.bookmarkName + '\n\n' + formatAttempts(item);
   dialog.showModal();
 });
+
+init().catch(e => showError(e.message));

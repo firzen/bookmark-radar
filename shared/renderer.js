@@ -1,21 +1,5 @@
 // shared/renderer.js
-// 报告 / 书签清理 的共享渲染逻辑，popup 与完整报告页共用
-// 通过 el() 按需取元素，避免与页面脚本的全局变量冲突
-
-function el(id) {
-  return document.getElementById(id);
-}
-
-function escapeHtml(str) {
-  if (!str) return '';
-  return str
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#039;');
-}
-
+// 完整报告页的表格和文本导出。
 function formatAttempts(item) {
   return (item.attempts || []).map((entry, index) => {
     const source = t(entry.backup ? 'backupAttempt' : 'primaryAttempt');
@@ -30,11 +14,9 @@ function releasedIcon() {
   return `<span class="directory-released" role="img" title="${label}" aria-label="${label}">✓</span>`;
 }
 
-function renderReport(data, options) {
+function renderReport(data) {
   el('reportSection').classList.remove('hidden');
   el('emptyState').classList.add('hidden');
-
-  const selectable = !!(options && options.selectable);
 
   // 渲染摘要
   renderSummary(data.summary);
@@ -47,7 +29,7 @@ function renderReport(data, options) {
   const groupContainer = el('groupContainer');
   groupContainer.innerHTML = '';
   for (const group of groups) {
-    groupContainer.appendChild(createGroupElement(group, selectable));
+    groupContainer.appendChild(createGroupElement(group));
   }
 }
 
@@ -90,22 +72,22 @@ function appendCleanupGroups(groups, cleanup) {
 
 function renderSummary(summary) {
   const cards = [
-    { num: summary.total, lbl: t('sumTotal'), cls: 's-total' },
-    { num: summary.successWithDirectory + (summary.historyCount || 0), lbl: t('sumDir'), cls: 's-dir' },
-    { num: summary.success - summary.successWithDirectory, lbl: t('sumNonDir'), cls: 's-success' },
-    { num: summary.networkError + summary.timeout, lbl: t('sumNetErr'), cls: 's-neterr' },
-    { num: summary.accessError + summary.serverError + summary.parseError, lbl: t('sumOther'), cls: 's-fail' },
-    { num: summary.cfChallenge || 0, lbl: t('sumCf'), cls: 's-cf' },
+    { num: summary.total, groups: '', lbl: t('sumTotal'), cls: 's-total' },
+    { num: summary.successWithDirectory + (summary.historyCount || 0), groups: 'success_dir', lbl: t('sumDir'), cls: 's-dir' },
+    { num: summary.success - summary.successWithDirectory, groups: 'success_nondir', lbl: t('sumNonDir'), cls: 's-success' },
+    { num: summary.networkError + summary.timeout, groups: 'network_error timeout', lbl: t('sumNetErr'), cls: 's-neterr' },
+    { num: summary.accessError + summary.serverError + summary.parseError, groups: 'access_denied not_found server_error parse_error error', lbl: t('sumOther'), cls: 's-fail' },
+    { num: summary.cfChallenge || 0, groups: 'cf_challenge', lbl: t('sumCf'), cls: 's-cf' },
   ];
 
   if (summary.httpConfirm) {
-    cards.push({ num: summary.httpConfirm, lbl: t('sumHttpConfirm'), cls: 's-neterr' });
+    cards.push({ num: summary.httpConfirm, groups: 'http_confirm', lbl: t('sumHttpConfirm'), cls: 's-neterr' });
   }
   el('summaryBar').innerHTML = cards.map(c => `
-    <div class="summary-card ${c.cls}">
+    <button class="summary-card ${c.cls}" data-groups="${c.groups}">
       <span class="num">${c.num}</span>
       <span class="lbl">${c.lbl}</span>
-    </div>
+    </button>
   `).join('');
 }
 
@@ -142,9 +124,10 @@ function groupResults(results) {
     .map(g => ({ ...g, items: map[g.key] }));
 }
 
-function createGroupElement(group, selectable) {
+function createGroupElement(group) {
   const section = document.createElement('div');
   section.className = 'group-section';
+  section.dataset.group = group.key;
 
   const header = document.createElement('div');
   header.className = 'group-header';
@@ -163,7 +146,7 @@ function createGroupElement(group, selectable) {
   table.innerHTML = `
     <thead>
       <tr>
-        ${selectable ? `<th class="cell-check" title="${t('tipShiftSelect')}"></th>` : ''}
+        <th class="cell-check" title="${t('tipShiftSelect')}"></th>
         <th>${t('thBookmark')}</th>
         <th>${t('thPageTitle')}</th>
         <th>${t('thLastChapter')}</th>
@@ -174,10 +157,9 @@ function createGroupElement(group, selectable) {
         const isUpdated = group.key === 'success_dir' && item.chapterChanged;
         return `
         <tr${isUpdated ? ' data-chapter-updated="1"' : ''}>
-          ${selectable ? `
           <td class="cell-check">
-            <input type="checkbox" class="rescan-check" data-id="${escapeHtml(item.bookmarkId)}"${item.url ? ` data-url="${escapeHtml(item.url)}"` : ''}>
-          </td>` : ''}
+            <input type="checkbox" class="rescan-check" aria-label="${escapeHtml(item.bookmarkName)}" data-id="${escapeHtml(item.bookmarkId)}"${item.url ? ` data-url="${escapeHtml(item.url)}"` : ''}>
+          </td>
           <td class="cell-bookmark">
             ${item.url ? `<a href="${escapeHtml(item.url)}" target="_blank" title="${escapeHtml(item.bookmarkName)}">
               ${escapeHtml(item.bookmarkName)}
@@ -193,7 +175,7 @@ function createGroupElement(group, selectable) {
               ${item.backupHost ? `<span class="backup-source" title="${escapeHtml(t('backupSource', [item.backupHost]))}">${escapeHtml(item.backupHost)}</span>` : ''}
               ${isUpdated ? `<span class="chapter-new-badge" title="${escapeHtml(item.previousChapter || '')}">${t('chapterNew')}</span>` : ''}
               ${item.history ? `<span class="history-warning ${item.status === 'not_found' ? 'missing' : ''}" title="${escapeHtml(historyWarning(item) + ' · ' + historyDetails(item))}">${escapeHtml(historyWarning(item))}</span>` : ''}
-              ${selectable && item.isDirectory && item.lastChapter ? (item.protectionReleased ? releasedIcon() :
+              ${item.isDirectory && item.lastChapter ? (item.protectionReleased ? releasedIcon() :
                 `<button type="button" class="release-directory" data-release-url="${escapeHtml(item.url)}"
                   title="${escapeHtml(t('releaseDirectory'))}" aria-label="${escapeHtml(t('releaseDirectory'))}">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"

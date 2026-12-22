@@ -160,24 +160,21 @@ async function pruneScanResults(ids) {
 /**
  * 把重扫结果替换进 scanResults 对应 URL，重建 summary/cleanup
  */
-async function mergeRescanResults(newResults, tree) {
+async function mergeRescanResults(newResults, tree, jobId) {
   if (newResults.size === 0) return;
   const data = await chrome.storage.local.get('scanResults');
   const old = data.scanResults;
   if (!old) return;
 
-  await updateSnapshotForRescan(newResults);
-  const bookmarks = new Map(flattenBookmarks(tree || []).map(b => [b.id, b]));
-  const results = old.results.map(r => {
-    const next = newResults.get(r.url);
-    if (!next) return r;
-    const bm = bookmarks.get(r.bookmarkId);
-    return bm?.url === r.url ? forBookmark(next, bm) : next;
-  });
-  // 旧报告里没有的书签（如部分报告遗漏）追加到末尾
-  const known = new Set(old.results.map((r) => r.url));
-  for (const [url, result] of newResults) {
-    if (!known.has(url)) results.push(result);
+  const chapterSnapshot = await snapshotForRescan(newResults);
+  // 按书签 ID 保留副本，跳过扫描前已删除或改址的旧条目。
+  const bookmarks = flattenBookmarks(tree);
+  const oldById = new Map(old.results.map(r => [r.bookmarkId, r]));
+  const results = [];
+  for (const bm of bookmarks) {
+    const previous = oldById.get(bm.id);
+    const result = newResults.get(bm.url) || (previous?.url === bm.url && previous);
+    if (result) results.push(forBookmark(result, bm));
   }
 
   const reportData = {
@@ -185,60 +182,41 @@ async function mergeRescanResults(newResults, tree) {
     timestamp: new Date().toISOString(),
     results,
     summary: buildSummary(results),
-    total: old.partial ? old.total : results.length,
-    cleanup: buildCleanup(results, tree ? findDuplicates(tree) : old.cleanup?.duplicates,
-      tree ? findEmptyFolders(tree) : old.cleanup?.emptyFolders),
+    total: bookmarks.length,
+    partial: !!old.partial || results.length < bookmarks.length,
+    cleanup: buildCleanup(results, findDuplicates(tree), findEmptyFolders(tree)),
   };
-  await chrome.storage.local.set({ scanResults: reportData });
+  await chrome.storage.local.set({ scanResults: reportData, chapterSnapshot, savedScanJob: jobId });
 }
 
-/**
- * 从「本次运行已完成结果 ∪ 缓存」构建部分报告（扫描中断/停止时用）。
- * 目录结果按缓存规则不写缓存，只靠缓存重建会在停止后丢失本次
- * 已扫出的目录条目，因此优先采用调用方传入的内存结果。
- * @param {Array} completedResults 本次运行已完成的结果（可为空）
- */
-async function finalizePartialReport(completedResults, startTime = scanState.startTime) {
-  try {
-    const tree = await chrome.bookmarks.getTree();
-    const bookmarks = flattenBookmarks(tree);
-    const duplicates = findDuplicates(tree);
-    const emptyFolders = findEmptyFolders(tree);
+// 优先使用本轮结果，未扫描的书签从两类缓存补齐。
+async function finalizePartialReport(byUrl, startTime, jobId, cache) {
+  const tree = await chrome.bookmarks.getTree();
+  const bookmarks = flattenBookmarks(tree);
+  const duplicates = findDuplicates(tree);
+  const emptyFolders = findEmptyFolders(tree);
 
-    // 本次运行的内存结果按 URL 索引（含不缓存的目录条目）
-    const byUrl = new Map();
-    for (const r of (completedResults || [])) {
-      if (r && r.url) byUrl.set(r.url, r);
+  cache ||= await loadScanCache();
+  const results = [];
+  for (const bookmark of bookmarks) {
+    const finished = byUrl.get(bookmark.url);
+    if (finished) {
+      results.push(forBookmark(finished, bookmark));
+      continue;
     }
-
-    // 尚未轮到的书签用缓存补齐
-    const cache = await loadScanCache();
-    const results = [];
-    for (const bookmark of bookmarks) {
-      const finished = byUrl.get(bookmark.url);
-      if (finished) {
-        results.push(forBookmark(finished, bookmark));
-        continue;
-      }
-      const fallback = cachedFallback(cache, bookmark);
-      if (fallback) results.push(fallback);
-    }
-
-    const reportData = buildReportData(results, {
-      startTime,
-      total: bookmarks.length,
-      duplicates,
-      emptyFolders,
-      partial: true,
-    });
-
-    await chrome.storage.local.set({ scanResults: reportData });
-    await refreshChapterUpdateBadge();
-    notifyScanComplete();
-  } catch (e) {
-    console.error('生成部分报告失败:', e);
-    notifyScanComplete();
+    const fallback = cachedFallback(cache, bookmark);
+    if (fallback) results.push(fallback);
   }
+
+  const reportData = buildReportData(results, {
+    startTime,
+    total: bookmarks.length,
+    duplicates,
+    emptyFolders,
+    partial: true,
+  });
+
+  await chrome.storage.local.set({ scanResults: reportData, savedScanJob: jobId });
 }
 
 // 取消保护保留本次报告，下一次扫描重新判定。

@@ -3,105 +3,71 @@
 // 以及书签树遍历、进度角标、缓存读取等。单项检查逻辑见 checker.js。
 
 const ACTIVE_SCAN_KEY = 'activeScan';
-let activeScanCheckpoint = null;
+let checkpoint;
 let checkpointWrite = Promise.resolve();
+const pending = [];
+let flushTimer;
+const chunkKey = (job, index) => `scanChunk:${job.jobId}:${index}`;
 
-function checkpointSnapshot() {
-  if (!activeScanCheckpoint) return null;
-  return {
-    ...activeScanCheckpoint,
-    progress: scanState.progress,
-    total: scanState.total,
-    currentBookmark: scanState.currentBookmark,
-    completedResults: [...activeScanCheckpoint.completedResults],
-  };
-}
-
-function queueCheckpointWrite() {
-  const snapshot = checkpointSnapshot();
-  if (!snapshot) return checkpointWrite;
-  checkpointWrite = checkpointWrite
-    .catch(() => {})
-    .then(() => chrome.storage.local.set({ [ACTIVE_SCAN_KEY]: snapshot }));
+// 每次只写新增结果。元数据与分块在同一次 set 中提交。
+function writeCheckpoint(batch = []) {
+  const update = {};
+  if (batch.length) update[chunkKey(checkpoint, checkpoint.chunks++)] = batch;
+  update[ACTIVE_SCAN_KEY] = { ...checkpoint };
+  checkpointWrite = checkpointWrite.then(() => chrome.storage.local.set(update));
   return checkpointWrite;
 }
 
-async function beginScanCheckpoint(mode) {
-  activeScanCheckpoint = {
-    version: 1,
-    // 仅用于区分扫描任务，不需要密码学随机性；避免依赖较新的 randomUUID。
-    jobId: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-    mode,
-    startTime: scanState.startTime,
-    progress: 0,
-    total: 0,
-    currentBookmark: '',
-    workerTabIds: [],
-    completedResults: [],
-  };
-  await queueCheckpointWrite();
+function flushCheckpoint() {
+  clearTimeout(flushTimer);
+  flushTimer = null;
+  return pending.length ? writeCheckpoint(pending.splice(0)) : checkpointWrite;
 }
 
-async function setCheckpointWorkerTabs(tabIds) {
-  if (!activeScanCheckpoint) return;
-  activeScanCheckpoint.workerTabIds = [...tabIds];
-  await queueCheckpointWrite();
+function recordResult(result) {
+  pending.push(result);
+  if (pending.length >= 10) return flushCheckpoint();
+  flushTimer ||= setTimeout(() => flushCheckpoint().catch(console.error), 3000);
 }
 
-async function checkpointCompletedResult(result) {
-  if (!activeScanCheckpoint) return;
-  const i = activeScanCheckpoint.completedResults.findIndex((r) => r.url === result.url);
-  if (i >= 0) activeScanCheckpoint.completedResults[i] = result;
-  else activeScanCheckpoint.completedResults.push(result);
-  await queueCheckpointWrite();
+function setWorkerTabs(tabs) {
+  checkpoint.workerTabIds = tabs.map(tab => tab.id);
+  return writeCheckpoint();
 }
 
-async function clearScanCheckpoint() {
-  await checkpointWrite.catch(() => {});
-  activeScanCheckpoint = null;
-  await chrome.storage.local.remove(ACTIVE_SCAN_KEY);
+function chunkKeys(job) {
+  return Array.from({ length: job.chunks || 0 }, (_, i) => chunkKey(job, i));
 }
 
-/**
- * SW/浏览器异常退出后的恢复策略：不盲目续跑可能已失效的标签和 Promise，
- * 而是关闭残留工作标签，把持久化的已完成结果落成部分报告（重扫则合并），
- * 让界面从“永远扫描中”恢复为可继续操作的确定状态。
- */
+async function clearCheckpoint(job) {
+  await chrome.storage.local.remove([ACTIVE_SCAN_KEY, ...chunkKeys(job)]);
+}
+
+// 兼容旧版 completedResults。恢复失败时保留检查点，下次启动扫描前重试。
 async function recoverInterruptedScan() {
-  try {
-    const data = await chrome.storage.local.get(ACTIVE_SCAN_KEY);
-    const checkpoint = data[ACTIVE_SCAN_KEY];
-    if (!checkpoint) {
-      await refreshChapterUpdateBadge();
-      return;
+  const { activeScan: job, savedScanJob } = await chrome.storage.local.get([ACTIVE_SCAN_KEY, 'savedScanJob']);
+  if (job) {
+    for (const id of job.workerTabIds || []) {
+      try { await chrome.tabs.remove(id); } catch { /* 标签已关闭 */ }
     }
-
-    for (const tabId of (checkpoint.workerTabIds || [])) {
-      try { await chrome.tabs.remove(tabId); } catch (e) { /* 标签已不存在 */ }
+    if (!job.jobId || savedScanJob !== job.jobId) {
+      const keys = chunkKeys(job);
+      const data = keys.length ? await chrome.storage.local.get(keys) : {};
+      const completed = await restoreCache(job.completedResults || keys.flatMap(key => {
+        if (!Array.isArray(data[key])) throw new Error(t('checkpointMissing'));
+        return data[key];
+      }));
+      const byUrl = new Map(completed.map(r => [r.url, r]));
+      if (job.mode === 'rescan') {
+        await mergeRescanResults(byUrl, await chrome.bookmarks.getTree(), job.jobId);
+      } else {
+        await finalizePartialReport(byUrl, job.startTime, job.jobId);
+      }
     }
-
-    scanState.startTime = checkpoint.startTime || Date.now();
-    scanState.total = checkpoint.total || 0;
-    scanState.progress = checkpoint.progress || 0;
-    scanState.currentBookmark = checkpoint.currentBookmark || '';
-    const completed = await restoreCache(checkpoint.completedResults || []);
-
-    if (checkpoint.mode === 'rescan') {
-      const tree = await chrome.bookmarks.getTree();
-      await mergeRescanResults(new Map(completed.filter((r) => r && r.url).map((r) => [r.url, r])), tree);
-    } else {
-      await finalizePartialReport(completed, scanState.startTime);
-    }
-    console.warn('[Bookmark Radar] 检测到上次扫描异常中断，已恢复部分结果');
-  } catch (error) {
-    console.error('[Bookmark Radar] 恢复中断扫描失败:', error);
-  } finally {
+    await clearCheckpoint(job);
     await closeParser();
-    scanState.isScanning = false;
-    scanState.shouldStop = false;
-    await clearScanCheckpoint();
-    await refreshChapterUpdateBadge();
   }
+  await refreshChapterUpdateBadge();
 }
 
 /**
@@ -205,59 +171,29 @@ async function isTabAlive(tabId) {
 /**
  * 向 popup 发送进度更新
  */
+let lastProgress = 0;
 function sendProgressUpdate() {
-  // 扫描已停止/结束后不再发送进度，避免残留 worker 覆盖 UI
-  if (!scanState.isScanning) return;
-
+  const now = Date.now();
+  if (!scanState.isScanning || now - lastProgress < 200) return;
+  lastProgress = now;
   // 工具栏角标显示扫描百分比
   const pct = scanState.total > 0 ? Math.round((scanState.progress / scanState.total) * 100) : 0;
   chrome.action.setBadgeText({ text: `${pct}%` });
 
   chrome.runtime.sendMessage({
     type: 'scanProgress',
-    progress: scanState.progress,
-    total: scanState.total,
-    currentBookmark: scanState.currentBookmark,
-  }).catch(() => {
-    // popup 可能已关闭，忽略
-  });
-}
-
-/**
- * 向 popup 发送扫描完成通知
- */
-function notifyScanComplete() {
-  chrome.runtime.sendMessage({
-    type: 'scanComplete',
-    results: scanState.results,
-  }).catch(() => {
-    // popup 可能已关闭，忽略
-  });
-}
-
-/**
- * 向 popup 发送扫描错误通知
- */
-function notifyScanError(message) {
-  chrome.runtime.sendMessage({
-    type: 'scanError',
-    error: message,
-  }).catch(() => {
-    // popup 可能已关闭，忽略
-  });
+    ...scanState,
+  }).catch(() => {});
 }
 
 /**
  * 创建工作标签页并收进折叠标签组（失败时降级为无组模式）
  */
-async function createWorkerTabs(count) {
-  const workerTabs = [];
-  if (count <= 0) return workerTabs;
-
+async function createWorkerTabs(count, workerTabs) {
   const tabIds = [];
   for (let i = 0; i < count; i++) {
     const tab = await chrome.tabs.create({ url: 'about:blank', active: false });
-    workerTabs.push({ id: tab.id, index: i });
+    workerTabs.push({ id: tab.id });
     tabIds.push(tab.id);
   }
 
@@ -271,40 +207,28 @@ async function createWorkerTabs(count) {
   } catch (e) {
     console.warn('创建标签组失败，继续无组模式:', e);
   }
-
-  return workerTabs;
 }
 
-/**
- * 并发扫描队列（全量扫描与条目级重扫共用）：
- * 工作标签 + 标签组、轮询分队、进度角标、停止/标签关闭处理、
- * 缓存写入（单一规则 isCacheable）与请求间隔均只在此实现一份
- * @param {Array} bookmarks 待扫书签
- * @param {Object} opts { concurrency, onResult }
- * @returns {Promise<{results: Map, interrupted: string|null}>}
- *   results: url -> result；interrupted: 'SCAN_STOPPED' | 'TAB_CLOSED' | null
- */
-async function runScanQueue(bookmarks, { concurrency, onResult, cache }) {
-  if (!bookmarks.length) return { results: new Map(), interrupted: null };
-  cache = cache || await loadScanCache();
+// 同一网址只扫描一次，进度按书签数累计。
+async function runScanQueue(bookmarks, concurrency, results, cache) {
+  if (!bookmarks.length) return;
   const copies = new Map();
-  for (const bm of bookmarks) copies.set(bm.url, (copies.get(bm.url) || 0) + 1);
-  bookmarks = [...new Map(bookmarks.map(bm => [bm.url, bm])).values()];
   const { backupHosts = '' } = await chrome.storage.local.get('backupHosts');
   const hosts = parseBackupHosts(backupHosts) || new Map();
   const groups = new Map();
   for (const bm of bookmarks) {
+    const count = copies.get(bm.url) || 0;
+    copies.set(bm.url, count + 1);
+    if (count) continue;
     const host = new URL(bm.url).hostname;
     if (!groups.has(host)) groups.set(host, []);
     groups.get(host).push(bm);
   }
   const workerCount = Math.min(concurrency, groups.size);
-  const workerTabs = await createWorkerTabs(workerCount);
-  await setCheckpointWorkerTabs(workerTabs.map((worker) => worker.id));
-  const results = new Map();
-  let interrupted = null;
-
+  const workerTabs = [];
   try {
+    await createWorkerTabs(workerCount, workerTabs);
+    await setWorkerTabs(workerTabs);
     // 每个工作标签领取一个主机，完成后继续领取下一个主机。
     const queues = groups.values();
     const retained = new Set();
@@ -317,12 +241,13 @@ async function runScanQueue(bookmarks, { concurrency, onResult, cache }) {
         const oldId = worker.id;
         const replacement = await chrome.tabs.create({ url: 'about:blank', active: false });
         worker.id = replacement.id;
-        await setCheckpointWorkerTabs(workerTabs.map(tab => tab.id));
+        await setWorkerTabs(workerTabs);
         try { await chrome.tabs.ungroup(oldId); } catch { /* 标签未分组或已关闭 */ }
         return worker.id;
       }
       for (const queue of queues) {
-        for (const bookmark of queue) {
+        for (const [index, bookmark] of queue.entries()) {
+          if (index && !workerError && !scanState.shouldStop) await delay(300);
           if (workerError) return;
           // 检查是否被停止
           if (scanState.shouldStop) throw new Error('SCAN_STOPPED');
@@ -337,11 +262,7 @@ async function runScanQueue(bookmarks, { concurrency, onResult, cache }) {
           results.set(bookmark.url, result);
           scanState.progress += copies.get(bookmark.url);
           sendProgressUpdate();
-          if (onResult) await onResult(result);
-          await checkpointCompletedResult(result);
-
-          // 请求间隔
-          await delay(300);
+          await recordResult(result);
         }
       }
     }).map(task => task.catch(error => { workerError ||= error; }));
@@ -349,12 +270,6 @@ async function runScanQueue(bookmarks, { concurrency, onResult, cache }) {
     // 等待在途检查结束后再写缓存，其他队列不再领取新书签。
     await Promise.all(workerPromises);
     if (workerError) throw workerError;
-  } catch (error) {
-    if (error.message === 'SCAN_STOPPED' || error.message === 'TAB_CLOSED') {
-      interrupted = error.message;
-    } else {
-      throw error;
-    }
   } finally {
     // 关闭所有工作标签
     for (const worker of workerTabs) {
@@ -364,122 +279,101 @@ async function runScanQueue(bookmarks, { concurrency, onResult, cache }) {
         // 标签可能已被手动关闭
       }
     }
-    await cache.flush();
   }
-
-  return { results, interrupted };
 }
 
-/**
- * 主扫描流程
- * @param {number} concurrency - 并发标签页数
- */
-async function startScan(concurrency, force, humanVerify, timeoutSec) {
-  scanState.isScanning = true;
-  scanState.shouldStop = false;
+async function runScan({ urls, concurrency = DEFAULT_CONCURRENCY, force, humanVerify, timeout }) {
   humanVerifyEnabled = !!humanVerify;
-  loadTimeoutMs = clampTimeoutSec(timeoutSec);
-  scanState.results = [];
-  scanState.startTime = Date.now();
-
-  // 角标样式
+  loadTimeoutMs = clampTimeoutSec(timeout);
+  scanState = { isScanning: true, shouldStop: false, progress: 0, total: 0,
+    currentBookmark: '', startTime: Date.now(), cacheHits: 0 };
+  lastProgress = 0;
   chrome.action.setBadgeBackgroundColor({ color: '#3b82f6' });
-  chrome.action.setBadgeText({ text: '0%' });
-
+  const results = new Map();
+  let error;
   try {
-    await beginScanCheckpoint('full');
-
-    // 获取所有书签
+    if (recoveryFailed) {
+      await recoverInterruptedScan();
+      recoveryFailed = false;
+    }
+    checkpointWrite = Promise.resolve();
+    checkpoint = { version: 2, jobId: String(Date.now()), mode: urls ? 'rescan' : 'full',
+      startTime: scanState.startTime, chunks: 0, workerTabIds: [] };
+    await writeCheckpoint();
     const tree = await chrome.bookmarks.getTree();
     const bookmarks = flattenBookmarks(tree);
-
-    // 同时分析清理项（重复书签、空文件夹）
-    const duplicates = findDuplicates(tree);
-    const emptyFolders = findEmptyFolders(tree);
-
-    scanState.total = bookmarks.length;
-    scanState.progress = 0;
-    await queueCheckpointWrite();
-    sendProgressUpdate();
-
-    // 强制扫描仍读取目录历史，但不跳过任何书签。
     const cache = await loadScanCache();
-    const cacheMap = force ? {} : { ...cache.resultCache };
-    console.log(`[Bookmark Radar] 缓存命中: ${Object.keys(cacheMap).length}, 并发数: ${concurrency}${force ? '（强制重扫）' : ''}`);
-
-    // 分离缓存和未缓存书签
-    const uncachedBookmarks = bookmarks.filter((b) => !cacheMap[cacheKey(b.url)]);
-
-    // 缓存跳过的书签直接计入进度，避免进度条卡住
-    scanState.progress = bookmarks.length - uncachedBookmarks.length;
-    await queueCheckpointWrite();
+    const cacheMap = force || urls ? {} : cache.resultCache;
+    // 重扫集合为当前消息独有，每个网址只取第一份书签。
+    const targets = urls
+      ? bookmarks.filter(b => urls.delete(b.url))
+      : bookmarks.filter(b => !cacheMap[cacheKey(b.url)]);
+    scanState.total = urls ? targets.length : bookmarks.length;
+    scanState.progress = scanState.cacheHits = scanState.total - targets.length;
+    scanState.currentBookmark = targets[0]?.title || '';
     sendProgressUpdate();
-
-    // 内存累积本次已完成结果：目录结果不进缓存，中断后
-    // 部分报告靠它补齐，避免停止扫描丢失目录条目
-    const completed = [];
-    const { results: workerResults, interrupted } = await runScanQueue(uncachedBookmarks, {
-      concurrency,
-      cache,
-      onResult: (r) => completed.push(r),
-    });
-
-    if (interrupted === 'SCAN_STOPPED') {
-      console.log('[Bookmark Radar] 扫描已手动停止');
-      await finalizePartialReport(completed);
-      return;
-    }
-    if (interrupted === 'TAB_CLOSED') {
-      console.warn('[Bookmark Radar] 扫描中断：标签页被关闭');
-      await finalizePartialReport(completed);
-      notifyScanError(t('tabClosedError'));
-      return;
-    }
-
-    // 按原始顺序组装结果（缓存 + 新扫描）
-    for (const bookmark of bookmarks) {
-      const cached = cacheMap[cacheKey(bookmark.url)];
-      if (cached) {
-        scanState.results.push(forBookmark(cached.result, bookmark));
-      } else if (workerResults.has(bookmark.url)) {
-        scanState.results.push(forBookmark(workerResults.get(bookmark.url), bookmark));
-      } else {
-        scanState.results.push({
-          bookmarkId: bookmark.id, bookmarkName: bookmark.title, url: bookmark.url,
-          pageTitle: '', isDirectory: false, lastChapter: null,
-          status: 'error', message: t('unknownError'),
-        });
+    try {
+      await runScanQueue(targets, concurrency, results, cache);
+    } catch (e) {
+      if (e.message !== 'SCAN_STOPPED') {
+        error = e.message === 'TAB_CLOSED' ? t('tabClosedError') : e.message || t('unknownError');
       }
     }
-
-    // 章节变更对比：与上次快照比较，标记有更新的目录条目
-    const oldSnapshotData = await chrome.storage.local.get('chapterSnapshot');
-    const oldSnapshot = oldSnapshotData.chapterSnapshot || {};
-    const { results: markedResults, snapshot: newSnapshot } = buildChapterSnapshot(scanState.results, oldSnapshot);
-
-    // 构建并保存报告数据
-    const reportData = buildReportData(markedResults, {
-      startTime: scanState.startTime,
-      total: scanState.total,
-      duplicates,
-      emptyFolders,
-    });
-    await chrome.storage.local.set({ scanResults: reportData, chapterSnapshot: newSnapshot });
-    notifyScanComplete();
-  } catch (error) {
-    console.error('[Bookmark Radar] 扫描过程出错:', error);
-    const completed = activeScanCheckpoint ? activeScanCheckpoint.completedResults : [];
-    await finalizePartialReport(completed, scanState.startTime);
-    notifyScanError(error.message || t('unknownError'));
+    await flushCheckpoint();
+    await cache.flush();
+    if (urls) {
+      await mergeRescanResults(results, tree, checkpoint.jobId);
+    } else if (error || scanState.shouldStop || scanState.progress < scanState.total) {
+      await finalizePartialReport(results, scanState.startTime, checkpoint.jobId, cache);
+    } else {
+      await saveFullReport(tree, bookmarks, cacheMap, results);
+    }
+    await clearCheckpoint(checkpoint);
+  } catch (e) {
+    recoveryFailed = true;
+    error = e.message || t('unknownError');
+    console.error(e);
   } finally {
     await closeParser();
     scanState.isScanning = false;
-    await clearScanCheckpoint();
-    // 角标切换为章节更新数（无更新时清空）
+    const message = error ? { type: 'scanError', error } : { type: 'scanComplete' };
+    chrome.runtime.sendMessage(message).catch(() => {});
     await refreshChapterUpdateBadge();
   }
 }
 
+async function saveFullReport(tree, bookmarks, cacheMap, workerResults) {
+  const results = [];
+  // 按原始顺序组装结果（缓存 + 新扫描）
+  for (const bookmark of bookmarks) {
+    const cached = cacheMap[cacheKey(bookmark.url)];
+    if (cached) {
+      results.push(forBookmark(cached.result, bookmark));
+    } else if (workerResults.has(bookmark.url)) {
+      results.push(forBookmark(workerResults.get(bookmark.url), bookmark));
+    } else {
+      results.push({
+        bookmarkId: bookmark.id, bookmarkName: bookmark.title, url: bookmark.url,
+        pageTitle: '', isDirectory: false, lastChapter: null,
+        status: 'error', message: t('unknownError'),
+      });
+    }
+  }
+
+  // 章节变更对比：与上次快照比较，标记有更新的目录条目
+  const oldSnapshotData = await chrome.storage.local.get('chapterSnapshot');
+  const oldSnapshot = oldSnapshotData.chapterSnapshot || {};
+  const { results: markedResults, snapshot: newSnapshot } = buildChapterSnapshot(results, oldSnapshot);
+
+  // 构建并保存报告数据
+  const reportData = buildReportData(markedResults, {
+    startTime: scanState.startTime,
+    total: scanState.total,
+    duplicates: findDuplicates(tree),
+    emptyFolders: findEmptyFolders(tree),
+  });
+  await chrome.storage.local.set({ scanResults: reportData, chapterSnapshot: newSnapshot, savedScanJob: checkpoint.jobId });
+}
 
 /**
  * 对比旧章节快照，标记本次扫描中章节发生变化的目录条目，
@@ -512,10 +406,9 @@ function buildChapterSnapshot(results, oldSnapshot) {
 /**
  * 重扫后更新章节快照：对比并标记变更，保存新快照
  */
-async function updateSnapshotForRescan(newResults) {
+async function snapshotForRescan(newResults) {
   const data = await chrome.storage.local.get('chapterSnapshot');
   const snapshot = data.chapterSnapshot || {};
-  let snapshotChanged = false;
 
   for (const [url, result] of newResults) {
     if (!hasChapter(result)) continue;
@@ -526,86 +419,7 @@ async function updateSnapshotForRescan(newResults) {
       result.previousChapter = old.lastChapter;
     }
     snapshot[key] = { lastChapter: result.lastChapter, updatedAt: Date.now() };
-    snapshotChanged = true;
   }
 
-  if (snapshotChanged) {
-    await chrome.storage.local.set({ chapterSnapshot: snapshot });
-  }
-}
-
-/**
- * 重扫指定书签（忽略缓存，用于纠正误判条目）
- * 复用统一调度与 checkBookmark 流程，新结果写回缓存并合并进现有报告
- * @param {string[]} urls - 勾选的书签 URL
- * @param {number} concurrency - 并发标签页数
- * @param {number} timeoutSec - 页面加载超时秒数
- * @param {boolean} humanVerify - 真人验证模式（验证页临时前台激活）
- */
-async function rescanUrls(urls, concurrency, timeoutSec, humanVerify) {
-  const uniqueUrls = Array.from(new Set(urls));
-  if (uniqueUrls.length === 0) return { success: false };
-
-  humanVerifyEnabled = !!humanVerify;
-  loadTimeoutMs = clampTimeoutSec(timeoutSec);
-
-  scanState.isScanning = true;
-  scanState.shouldStop = false;
-  scanState.results = [];
-  scanState.startTime = Date.now();
-  chrome.action.setBadgeBackgroundColor({ color: '#3b82f6' });
-  chrome.action.setBadgeText({ text: '0%' });
-
-  let tree = null;
-
-  try {
-    await beginScanCheckpoint('rescan');
-
-    tree = await chrome.bookmarks.getTree();
-    const urlMap = new Map();
-    for (const bm of flattenBookmarks(tree)) {
-      if (!urlMap.has(bm.url)) urlMap.set(bm.url, bm);
-    }
-    const targets = uniqueUrls.map((u) => urlMap.get(u)).filter(Boolean);
-
-    scanState.total = targets.length;
-    scanState.progress = 0;
-    await queueCheckpointWrite();
-    sendProgressUpdate();
-
-    const { results: newResults, interrupted } = await runScanQueue(targets, {
-      concurrency: concurrency || DEFAULT_CONCURRENCY,
-    });
-
-    if (interrupted === 'SCAN_STOPPED') {
-      console.log('[Bookmark Radar] 重扫已手动停止');
-      await mergeRescanResults(newResults, tree); // 保留已完成条目
-      notifyScanComplete();
-      return { success: false, stopped: true };
-    }
-    if (interrupted === 'TAB_CLOSED') {
-      console.warn('[Bookmark Radar] 重扫中断：标签页被关闭');
-      await mergeRescanResults(newResults, tree);
-      notifyScanComplete();
-      notifyScanError(t('tabClosedError'));
-      return { success: false };
-    }
-
-    // 新结果合并进现有报告
-    await mergeRescanResults(newResults, tree);
-    notifyScanComplete();
-    return { success: true };
-  } catch (error) {
-    console.error('[Bookmark Radar] 重扫出错:', error);
-    const completed = activeScanCheckpoint ? activeScanCheckpoint.completedResults : [];
-    await mergeRescanResults(new Map(completed.filter((r) => r && r.url).map((r) => [r.url, r])), tree);
-    notifyScanError(error.message || t('unknownError'));
-    return { success: false };
-  } finally {
-    await closeParser();
-    scanState.isScanning = false;
-    await clearScanCheckpoint();
-    // 角标切换为章节更新数（重扫可能使部分条目更新标记消失，数字随之减少）
-    await refreshChapterUpdateBadge();
-  }
+  return snapshot;
 }

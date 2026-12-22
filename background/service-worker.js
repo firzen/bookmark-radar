@@ -26,13 +26,17 @@ let scanState = {
   progress: 0,
   total: 0,
   currentBookmark: '',
-  results: [],
+  cacheHits: 0,
   startTime: null,
 };
 
 // SW 意外终止或浏览器退出后，从持久化检查点生成部分报告并清理残留工作标签。
 // 所有消息先等待该恢复流程，避免恢复与新扫描并发写入同一份报告。
-const scanRuntimeReady = recoverInterruptedScan();
+let recoveryFailed = false;
+const scanRuntimeReady = recoverInterruptedScan().catch(error => {
+  recoveryFailed = true;
+  console.error(error);
+});
 
 // 超时秒数钳制：限制在 5~300 秒，非法值回退 30 秒，返回毫秒
 function clampTimeoutSec(timeoutSec) {
@@ -61,22 +65,26 @@ let editingReport = false;
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.target === 'directoryParser') return;
   scanRuntimeReady.then(async () => {
-    if (editingReport && ['startScan', 'rescanBookmarks'].includes(message.action)) {
-      sendResponse({ error: t('reportBusy') });
-      return;
-    }
-    if (message.action === 'startScan') {
-      if (scanState.isScanning) {
-        sendResponse({ error: t('scanRunning') });
+    if (['startScan', 'rescanBookmarks'].includes(message.action)) {
+      if (editingReport || scanState.isScanning) {
+        sendResponse({ error: t(editingReport ? 'reportBusy' : 'scanRunning') });
         return;
       }
-      launchScan(startScan(message.concurrency || DEFAULT_CONCURRENCY, !!message.force, !!message.humanVerify, message.timeout));
+      const urls = message.action === 'rescanBookmarks' ? new Set(message.urls) : null;
+      if (urls && !urls.size) throw new Error(t('deleteChanged'));
+      launchScan(runScan({ ...message, urls }));
       sendResponse({ started: true });
     } else if (message.action === 'getScanStatus') {
       sendResponse({ ...scanState });
     } else if (message.action === 'getResults') {
       const data = await chrome.storage.local.get('scanResults');
-      sendResponse(data.scanResults || null);
+      const report = data.scanResults;
+      if (!report) return sendResponse(null);
+      const chapters = report.results.filter(r => r.history || (r.status === 'success' && r.isDirectory))
+        .map(({ url, bookmarkName, lastChapter, history, status, message, attemptedAt, chapterChanged, previousChapter }) =>
+          ({ url, bookmarkName, lastChapter, history, status, message, attemptedAt, chapterChanged, previousChapter }));
+      sendResponse({ chapters, count: report.results.length, total: report.total, partial: report.partial,
+        summary: report.summary, dead: report.cleanup?.deadLinks?.length || 0 });
     } else if (['deleteBookmarks', 'releaseDirectory'].includes(message.action)) {
       if (scanState.isScanning || editingReport) {
         sendResponse({ error: t(scanState.isScanning ? 'scanRunning' : 'reportBusy') });
@@ -104,16 +112,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
     } else if (message.action === 'stopScan') {
       scanState.shouldStop = true;
-      for (const stop of challengeStops) stop();
+      for (const stop of scanStops) stop();
       sendResponse({ stopped: true });
-    } else if (message.action === 'rescanBookmarks') {
-      // 条目级重扫同样立即返回；完成与错误通过 scanComplete/scanError 广播。
-      if (scanState.isScanning) {
-        sendResponse({ error: t('scanRunning') });
-        return;
-      }
-      launchScan(rescanUrls(message.urls || [], message.concurrency, message.timeout, message.humanVerify));
-      sendResponse({ started: true });
     } else {
       sendResponse(undefined);
     }
