@@ -6,7 +6,7 @@
 importScripts(
   '../shared/i18n.js',
   '../shared/classifier.js',
-  '../content/extractor.js',
+  'static-parser.js',
   'cache-store.js',
   'report-store.js',
   'checker.js',
@@ -57,6 +57,7 @@ function launchScan(promise) {
 // sendResponse 调用为止；真正的扫描任务立即确认启动，不让消息事件悬挂数分钟。
 let editingReport = false;
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message.target === 'directoryParser') return;
   scanRuntimeReady.then(async () => {
     if (editingReport && ['startScan', 'rescanBookmarks'].includes(message.action)) {
       sendResponse({ error: t('reportBusy') });

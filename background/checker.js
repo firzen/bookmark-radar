@@ -252,7 +252,7 @@ async function resolveHttpRedirects(url) {
 /**
  * 后台抓取静态分析：http 书签的首选路径（不受 HTTPS 优先拦截页影响，且更快），
  * 也是 https 标签页路径不可用（注入失败/超时）时的回退。
- * 直接在 SW 里 fetch HTML 并用 DOMParser 分析；静态分析不执行 JS，
+ * SW 抓取 HTML，由离屏文档解析 HTTP 书签。静态分析不执行网页 JS，
  * 对服务端渲染的页面有效，JS 渲染的列表识别不出（调用方会视情况用标签页复核）
  */
 async function fetchAndAnalyze(bookmark) {
@@ -301,28 +301,19 @@ async function fetchAndAnalyze(bookmark) {
       return { status: 'access_denied', message: t('errAccessGeneric', [String(resp.status)]), targetUrl };
     }
 
-    // MV3 Service Worker 没有 DOMParser。保留响应证据，实际内容交给标签页提取。
     const httpOk = /^http:/i.test(resp.url) && resp.status === 200;
-    if (typeof DOMParser === 'undefined') {
-      return { httpOk, targetUrl, noCache: true, diagnosticOnly: true };
-    }
-    const parsed = new DOMParser().parseFromString(html, 'text/html');
-    // 补 base 让相对链接按原地址解析，保证同页锚点判断正确
-    const base = parsed.createElement('base');
-    base.href = targetUrl;
-    (parsed.head || parsed.documentElement).appendChild(base);
+    const diagnostic = { httpOk, targetUrl, noCache: true, diagnosticOnly: true };
+    if (!/^http:/i.test(bookmark.url) || resp.status !== 200) return diagnostic;
 
-    const analyzed = analyzeBookmarkDocument(parsed, targetUrl, t);
+    // 仅确认提取到章节时结束检查。普通页、动态目录和解析失败继续走真实导航。
+    const directory = await parseStaticDirectory(html, resp.url || targetUrl);
+    if (!directory?.lastChapter) return diagnostic;
     return {
-      httpOk,
-      pageTitle: analyzed.title,
-      isDirectory: analyzed.isDirectory,
-      lastChapter: analyzed.lastChapter,
-      status: analyzed.status,
-      message: `${analyzed.message}${t('staticFetchSuffix')}`,
-      // 静态分析不执行 JS，非目录结论可能不准，不缓存避免污染 30 天
-      noCache: !analyzed.isDirectory,
-      // 实际分析所用的地址（http 跳转终点），供标签复核直接导航
+      status: SCAN_STATUS.SUCCESS,
+      isDirectory: true,
+      pageTitle: directory.title,
+      lastChapter: directory.lastChapter,
+      message: t('msgDirectory') + t('staticFetchSuffix'),
       targetUrl,
     };
   } catch (e) {
@@ -428,14 +419,14 @@ async function checkUrlPipeline(bookmark, target, tabId) {
   });
 
   // http 地址优先后台抓取：不受 HTTPS 优先拦截页影响，且更快。
-  // 仅「静态确认目录」可直接定论（服务端渲染的列表静态/动态一致）；
+  // 仅「静态确认目录」可直接定论；
   // 其余结论（非目录/HTTP 错误）一律交标签页复核——
   // 列表可能靠 JS 渲染，或站点反爬拒绝 fetch 但放行真实浏览器。
   const isHttp = /^http:/i.test(target);
   let staticResult = null;
   if (isHttp) {
     staticResult = await fetchAndAnalyze({ ...bookmark, url: target });
-    if (staticResult && staticResult.isDirectory) return done(staticResult);
+    if (hasChapter(staticResult) || scanState.shouldStop) return done(staticResult);
   }
 
   // 标签导航优先用静态阶段解析出的跳转终点（如 http→https://blog.51cto.com）：

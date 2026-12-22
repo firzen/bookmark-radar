@@ -1,4 +1,5 @@
 {
+  "parserPurpose": { "message": "Parse static HTML from HTTP bookmarks to extract the latest chapter" },
   "historyIssues": { "message": "Directories with failed checks" },
   "unavailable": { "message": "Temporarily unavailable or unreadable" },
   "historyDetails": { "message": "Last success $1 · Last check $2 · Consecutive failures $3 · $4" },

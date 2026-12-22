@@ -2,7 +2,7 @@
 // 提取页面信息并判断是否为目录页
 // 两种入口：
 //  1. 经 executeScript 注入目标页面，直接分析页面 document（返回值被 executeScript 捕获）；
-//  2. 在后台 service worker 中 importScripts 加载，配合 DOMParser 分析
+//  2. 在离屏文档中配合 DOMParser 分析
 //     fetch 抓取的 HTML（注入不可用时的回退路径，如 HTTPS 优先模式拦截页）。
 // 分类特征表统一来自 shared/classifier.js（随本文件一起注入 / importScripts）。
 
@@ -306,9 +306,8 @@ function analyzeBookmarkDocument(doc, locHref, tfn) {
 // 页面注入入口：把提取函数挂到本扩展独有的 isolated world 全局对象。
 // 验证页重试时 background 只调用这个函数，不重复加载含顶层 const 的共享脚本，
 // 否则同一 document 会出现「Identifier has already been declared」。
-// 后台 service worker 经 importScripts 加载时 document 为 undefined，
-// 此时本文件只注册 analyzeBookmarkDocument 函数，供 fetch 回退路径调用。
-if (typeof document !== 'undefined' && document.body) {
+// 离屏文档只注册分析函数，不运行页面注入入口。
+if (typeof document !== 'undefined' && document.body && location.protocol !== 'chrome-extension:') {
   globalThis.__bookmarkRadarExtractCurrentDocument = () =>
     analyzeBookmarkDocument(document, location.href, t);
   globalThis.__bookmarkRadarExtractCurrentDocument();

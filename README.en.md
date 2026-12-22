@@ -73,21 +73,11 @@
 | **Output** | Cleanup list | Chapter briefing + cleanup suggestions (one-click delete) |
 | **Typical user** | People with messy bookmarks | Novel/manga followers who also want healthy bookmarks |
 
-## Why not fetch / ajax?
+## How HTTP bookmarks are checked
 
-`fetch()`-ing bookmark URLs from the Service Worker looks simpler but fails in practice: most sites have no CORS headers and block the request outright; SPA sites return an empty HTML shell with no JS-rendered chapter list; encodings like GBK need manual decoding.
+The extension fetches the HTML of HTTP bookmarks and parses it in an offscreen document without running site scripts. A valid chapter from a static directory completes the check and reduces HTTP prompts.
 
-This extension uses **background tabs + URL navigation** instead:
-
-| | fetch() | Background tabs (this extension) |
-|---|---|---|
-| CORS blocking | ✗ blocked | ✓ native browser load, no restrictions |
-| JS-rendered content | ✗ raw HTML only | ✓ fully rendered DOM |
-| Encoding | manual TextDecoder | handled by the browser |
-| Anti-bot / challenges | easily blocked | identical to a real user, cookies shared |
-| Resource cost | low | low (tab reuse + collapsed tab group) |
-
-> The price is managing tab lifecycles — but for an extension facing arbitrary third-party websites, reliability matters far more than code simplicity.
+Ordinary pages, dynamic directories, verification pages and parsing failures continue in a real tab. You decide whether to proceed at Chrome security prompts. The offscreen document closes after the scan.
 
 ## Architecture
 
@@ -97,10 +87,12 @@ bookmark-radar/
 ├── _locales/                  # Bilingual copy (chrome.i18n)
 ├── background/
 │   ├── service-worker.js      # Entry: message routing and global config
+│   ├── static-parser.js       # Offscreen document management
 │   ├── checker.js             # Per-bookmark pipeline (static fetch → navigate → inject → challenge retry → fallback)
 │   ├── scan-runner.js         # Concurrency scheduling & progress (shared by full scan and rescan)
 │   ├── cache-store.js         # Directory protection and batched cache writes
 │   └── report-store.js        # Report assembly and cleanup
+├── offscreen/                 # Static HTML parsing
 ├── content/
 │   └── extractor.js           # Injected script (chapter extraction + directory recognition)
 ├── shared/
@@ -121,7 +113,7 @@ Load valid cache entries and count skipped bookmarks toward progress
     ↓
 Create N background tabs + collapsed tab group; uncached bookmarks round-robin assigned
     ↓
-Each worker: navigate → wait for load → inject extractor → write result to cache
+Extract static HTTP chapters or load and inspect a real tab → batch cache writes
     ↓
 Compare chapter snapshots → mark entries with new chapters as chapterChanged
     ↓
@@ -148,6 +140,7 @@ Score ≥ 3 and ≥ 5 chapter links → directory page. Supported patterns: `第
 | `storage` | Cache scan results |
 | `tabGroups` | Create the collapsed tab group |
 | `scripting` | Inject the extraction script into pages |
+| `offscreen` | Parse HTTP bookmark HTML in an offscreen document |
 | `webNavigation` | Watch tab navigation to capture network-layer errors (DNS / connection / SSL) |
 | `<all_urls>` | Allow visiting any bookmarked URL |
 

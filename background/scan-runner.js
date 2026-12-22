@@ -96,6 +96,7 @@ async function recoverInterruptedScan() {
   } catch (error) {
     console.error('[Bookmark Radar] 恢复中断扫描失败:', error);
   } finally {
+    await closeParser();
     scanState.isScanning = false;
     scanState.shouldStop = false;
     await clearScanCheckpoint();
@@ -442,6 +443,7 @@ async function startScan(concurrency, force, humanVerify, timeoutSec) {
     await finalizePartialReport(completed, scanState.startTime);
     notifyScanError(error.message || t('unknownError'));
   } finally {
+    await closeParser();
     scanState.isScanning = false;
     await clearScanCheckpoint();
     // 角标切换为章节更新数（无更新时清空）
@@ -571,6 +573,7 @@ async function rescanUrls(urls, concurrency, timeoutSec, humanVerify) {
     notifyScanError(error.message || t('unknownError'));
     return { success: false };
   } finally {
+    await closeParser();
     scanState.isScanning = false;
     await clearScanCheckpoint();
     // 角标切换为章节更新数（重扫可能使部分条目更新标记消失，数字随之减少）

@@ -1,4 +1,5 @@
 {
+  "parserPurpose": { "message": "解析 HTTP 书签的静态网页并提取最新章节" },
   "historyIssues": { "message": "历史目录异常" },
   "unavailable": { "message": "暂时无法访问或解析" },
   "historyDetails": { "message": "上次成功 $1 · 最近检查 $2 · 连续失败 $3 次 · $4" },
