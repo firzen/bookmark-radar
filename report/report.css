@@ -157,3 +157,11 @@ body {
   color: #2459ad;
 }
 .directory-released { cursor: help; color: #64748b; }
+
+.backup-source {
+  max-width: 32%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  color: #526785;
+}

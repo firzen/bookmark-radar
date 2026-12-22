@@ -729,3 +729,17 @@ tr.chapter-updated:hover {
   cursor: help;
 }
 .history-warning.missing { color: #ba2727; }
+
+.backup-settings { margin-top: 8px; color: #526785; font-size: 12px; }
+.backup-settings summary { cursor: pointer; }
+.backup-settings p { margin-top: 6px; }
+.backup-settings textarea {
+  display: block;
+  width: 100%;
+  margin: 6px 0;
+  padding: 6px;
+  resize: vertical;
+  border: 1px solid #ccd5e2;
+  border-radius: 5px;
+}
+.backup-settings button { padding: 3px 10px; cursor: pointer; }

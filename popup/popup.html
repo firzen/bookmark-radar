@@ -36,6 +36,13 @@
         <input type="checkbox" id="humanVerify" checked> <span data-i18n="humanVerify">真人验证</span>
       </label>
     </div>
+    <details class="backup-settings">
+      <summary id="backupLabel" data-i18n="backupTitle"></summary>
+      <p id="backupHint" data-i18n="backupHint"></p>
+      <textarea id="backupHosts" rows="3" spellcheck="false" aria-describedby="backupHint" aria-labelledby="backupLabel" dir="ltr"></textarea>
+      <button type="button" id="saveHosts" data-i18n="saveHosts"></button>
+      <span id="hostStatus" role="status"></span>
+    </details>
   </header>
 
   <!-- 进度条 -->
@@ -84,6 +91,7 @@
   </section>
 
   <script src="../shared/i18n.js"></script>
+  <script src="../shared/backup-hosts.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

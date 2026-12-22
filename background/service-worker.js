@@ -6,10 +6,12 @@
 importScripts(
   '../shared/i18n.js',
   '../shared/classifier.js',
+  '../shared/backup-hosts.js',
   'static-parser.js',
   'cache-store.js',
   'report-store.js',
   'checker.js',
+  'scan-retry.js',
   'scan-runner.js'
 );
 

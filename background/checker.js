@@ -297,7 +297,11 @@ async function fetchAndAnalyze(bookmark) {
     if (!resp.ok) {
       if (resp.status === 404) return { status: 'not_found', message: t('err404'), targetUrl };
       if (resp.status === 403) return { status: 'access_denied', message: t('err403'), targetUrl };
-      if (resp.status >= 500) return { status: 'server_error', message: t('errServerGeneric', [String(resp.status)]), targetUrl };
+      if (resp.status >= 500) return {
+        status: 'server_error',
+        message: resp.status === 502 ? t('err502') : t('errServerGeneric', [String(resp.status)]),
+        targetUrl,
+      };
       return { status: 'access_denied', message: t('errAccessGeneric', [String(resp.status)]), targetUrl };
     }
 
@@ -416,6 +420,7 @@ async function checkUrlPipeline(bookmark, target, tabId) {
     status: r.status,
     message: r.message,
     noCache: !!r.noCache,
+    netError: r.netError,
   });
 
   // http 地址优先后台抓取：不受 HTTPS 优先拦截页影响，且更快。
@@ -462,7 +467,7 @@ async function checkUrlPipeline(bookmark, target, tabId) {
   const navDiag = () => {
     if (!navNetError) return null;
     const d = classifyNetError(navNetError, t);
-    return { status: d.status, message: `${t('netErrorPrefix')}：${d.text}` };
+    return { status: d.status, netError: navNetError, message: `${t('netErrorPrefix')}：${d.text}` };
   };
 
   // 兜底决策表（扁平）：
@@ -482,6 +487,8 @@ async function checkUrlPipeline(bookmark, target, tabId) {
       // 站点反爬可能仅拒绝 ServiceWorker 的 fetch 而放行真实浏览器，
       // 只有标签页也确认落在错误页时才采用该结论
       if (tabShowsErrorPage || (await isTabOnErrorPage(tabId))) {
+        if (staticResult.status === SCAN_STATUS.SERVER_ERROR &&
+            (!navNetError || navNetError === 'net::ERR_HTTP_RESPONSE_CODE_FAILURE')) return done(staticResult);
         return done(navDiag() || staticResult);
       }
       return null; // 标签页未确认错误页，不定论为 HTTP 错误
@@ -627,7 +634,7 @@ async function checkUrlPipeline(bookmark, target, tabId) {
         }
       } catch (e) { /* 注入失败时不触发守卫 */ }
 
-      if (tabPageSmall) {
+      if (tabPageSmall && final.status !== SCAN_STATUS.SERVER_ERROR) {
         return done({
           pageTitle: final.pageTitle,
           isDirectory: false,
@@ -638,6 +645,8 @@ async function checkUrlPipeline(bookmark, target, tabId) {
       }
     }
 
+    // 空白网关响应没有正文可供提取。不能将它缓存为普通网页。
+    if (final.emptyPage && staticResult?.status === SCAN_STATUS.SERVER_ERROR) return done(staticResult);
     return done({
       pageTitle: final.title,
       isDirectory: final.isDirectory,

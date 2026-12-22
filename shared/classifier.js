@@ -147,7 +147,7 @@ const NET_ERROR_RULES = [
   { pattern: /ERR_INTERNET_DISCONNECTED/, status: 'network_error', key: 'errOffline' },
   { pattern: /ERR_ADDRESS_UNREACHABLE/, status: 'network_error', key: 'errUnreachable' },
   { pattern: /ERR_SSL_|ERR_CERT_/, status: 'network_error', key: 'errSsl' },
-  { pattern: /ERR_PROXY_/, status: 'network_error', key: 'errProxy' },
+  { pattern: /ERR_PROXY_|ERR_TUNNEL_CONNECTION_FAILED/, status: 'network_error', key: 'errProxy' },
   { pattern: /ERR_BLOCKED_BY_CLIENT/, status: 'network_error', key: 'errBlocked' },
   { pattern: /ERR_EMPTY_RESPONSE/, status: 'network_error', key: 'errEmptyResponse' },
   { pattern: /ERR_TOO_MANY_REDIRECTS/, status: 'network_error', key: 'errRedirects' },
@@ -204,4 +204,12 @@ function cleanupCategory(r) {
 // 路径和查询参数末尾的斜杠可能改变页面内容。
 function cacheKey(url) {
   return String(url || '');
+}
+
+// 仅重试临时故障。确认页、权限错误、证书错误和明确不存在的页面不重试。
+function shouldRetryScan(result) {
+  if (result.noCache) return false;
+  if (result.status === SCAN_STATUS.TIMEOUT || result.status === SCAN_STATUS.SERVER_ERROR) return true;
+  return result.status === SCAN_STATUS.NETWORK_ERROR &&
+    (!result.netError || /ERR_(?:CONNECTION_(?:CLOSED|RESET|REFUSED|TIMED_OUT)|EMPTY_RESPONSE|TIMED_OUT|PROXY_|TUNNEL_CONNECTION_FAILED|NETWORK_CHANGED)/.test(result.netError));
 }

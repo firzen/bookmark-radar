@@ -274,46 +274,48 @@ async function runScanQueue(bookmarks, { concurrency, onResult, cache }) {
   const copies = new Map();
   for (const bm of bookmarks) copies.set(bm.url, (copies.get(bm.url) || 0) + 1);
   bookmarks = [...new Map(bookmarks.map(bm => [bm.url, bm])).values()];
-  const workerCount = Math.min(concurrency, bookmarks.length);
+  const { backupHosts = '' } = await chrome.storage.local.get('backupHosts');
+  const hosts = parseBackupHosts(backupHosts) || new Map();
+  const groups = new Map();
+  for (const bm of bookmarks) {
+    const host = new URL(bm.url).hostname;
+    if (!groups.has(host)) groups.set(host, []);
+    groups.get(host).push(bm);
+  }
+  const workerCount = Math.min(concurrency, groups.size);
   const workerTabs = await createWorkerTabs(workerCount);
   await setCheckpointWorkerTabs(workerTabs.map((worker) => worker.id));
   const results = new Map();
   let interrupted = null;
 
   try {
-    // 将书签轮询分配给各 worker
-    const workerQueues = Array.from({ length: workerCount }, () => []);
-    bookmarks.forEach((bm, i) => {
-      workerQueues[i % workerCount].push(bm);
-    });
-
+    // 每个工作标签领取一个主机，完成后继续领取下一个主机。
+    const queues = groups.values();
     let workerError;
+    const check = createScanChecker(hosts, () => scanState.shouldStop || !!workerError);
     const workerPromises = workerTabs.map(async (worker) => {
-      const queue = workerQueues[worker.index];
+      for (const queue of queues) {
+        for (const bookmark of queue) {
+          if (workerError) return;
+          // 检查是否被停止
+          if (scanState.shouldStop) throw new Error('SCAN_STOPPED');
 
-      for (const bookmark of queue) {
-        if (workerError) return;
-        // 检查是否被停止
-        if (scanState.shouldStop) throw new Error('SCAN_STOPPED');
+          scanState.currentBookmark = bookmark.title;
+          sendProgressUpdate();
 
-        // 检查标签页是否被关闭
-        if (!(await isTabAlive(worker.id))) throw new Error('TAB_CLOSED');
+          const raw = await check(bookmark, worker.id);
+          if (scanState.shouldStop) throw new Error('SCAN_STOPPED');
+          const result = cache.apply(raw);
 
-        scanState.currentBookmark = bookmark.title;
-        sendProgressUpdate();
+          results.set(bookmark.url, result);
+          scanState.progress += copies.get(bookmark.url);
+          sendProgressUpdate();
+          if (onResult) await onResult(result);
+          await checkpointCompletedResult(result);
 
-        const raw = await checkBookmark(bookmark, worker.id);
-        if (scanState.shouldStop) throw new Error('SCAN_STOPPED');
-        const result = cache.apply(raw);
-
-        results.set(bookmark.url, result);
-        scanState.progress += copies.get(bookmark.url);
-        sendProgressUpdate();
-        if (onResult) await onResult(result);
-        await checkpointCompletedResult(result);
-
-        // 请求间隔
-        await delay(300);
+          // 请求间隔
+          await delay(300);
+        }
       }
     }).map(task => task.catch(error => { workerError ||= error; }));
 

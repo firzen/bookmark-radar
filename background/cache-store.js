@@ -86,7 +86,7 @@ async function loadScanCache() {
 
 function withHistory(raw, entry) {
   return { ...raw, isDirectory: true, lastChapter: entry.result.lastChapter,
-    pageTitle: entry.result.pageTitle, chapterChanged: false,
+    pageTitle: entry.result.pageTitle, backupHost: entry.result.backupHost, chapterChanged: false,
     history: { checkedAt: entry.checkedAt, failures: entry.consecutiveFailures } };
 }
 

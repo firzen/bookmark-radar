@@ -180,6 +180,7 @@ function createGroupElement(group, selectable) {
           <td class="cell-chapter ${item.lastChapter ? '' : 'na'}">
             <div class="chapter-line">
               <span class="chapter-value" title="${escapeHtml(item.lastChapter || item.message || '')}">${escapeHtml(item.lastChapter || item.message || '\u2014')}</span>
+              ${item.backupHost ? `<span class="backup-source" title="${escapeHtml(t('backupSource', [item.backupHost]))}">${escapeHtml(item.backupHost)}</span>` : ''}
               ${isUpdated ? `<span class="chapter-new-badge" title="${escapeHtml(item.previousChapter || '')}">${t('chapterNew')}</span>` : ''}
               ${item.history ? `<span class="history-warning ${item.status === 'not_found' ? 'missing' : ''}" title="${escapeHtml(historyWarning(item) + ' · ' + historyDetails(item))}">${escapeHtml(historyWarning(item))}</span>` : ''}
               ${selectable && item.isDirectory && item.lastChapter ? (item.protectionReleased ? releasedIcon() :
@@ -228,6 +229,7 @@ function generateTextReport(data) {
     for (const item of group.items) {
       lines.push(`  ${t('txtBookmark', [item.bookmarkName])}`);
       lines.push(`  ${t('txtTitle', [item.pageTitle || '\u2014'])}`);
+      if (item.backupHost) lines.push(`  ${t('backupSource', [item.backupHost])}`);
       if (item.history) lines.push(`  ${historyWarning(item)} · ${historyDetails(item)}`);
       lines.push(`  ${t('txtLast', [item.lastChapter || item.message || '\u2014'])}`);
       if (item.chapterChanged && item.previousChapter) {

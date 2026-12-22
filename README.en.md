@@ -73,6 +73,12 @@
 | **Output** | Cleanup list | Chapter briefing + cleanup suggestions (one-click delete) |
 | **Typical user** | People with messy bookmarks | Novel/manga followers who also want healthy bookmarks |
 
+## Retries and backup domains
+
+Full scans and selective rescans check one URL per hostname at a time. Temporary connection errors, timeouts and server errors trigger retries after 2, 5 and 10 seconds. Verification pages, HTTP prompts and 404s do not trigger failover.
+
+Expand **Backup domains** in the popup. Enter one pair per line, e.g. `books.example.com=mirror.example.com`. Save to apply on the next scan. The default is empty. Clear and save to disable. Use trusted sites only because the alternate host receives the path. URLs with credentials, non-default ports, query strings or fragments are excluded. After retries fail, the extension checks the backup once and accepts only valid chapters. The bookmark and cache key keep the original URL.
+
 ## How HTTP bookmarks are checked
 
 The extension fetches the HTML of HTTP bookmarks and parses it in an offscreen document without running site scripts. A valid chapter from a static directory completes the check and reduces HTTP prompts.
@@ -111,7 +117,7 @@ Start scan (optionally bypass cache with Force)
     ↓
 Load valid cache entries and count skipped bookmarks toward progress
     ↓
-Create N background tabs + collapsed tab group; uncached bookmarks round-robin assigned
+Create N background tabs + collapsed tab group; uncached bookmarks grouped by host
     ↓
 Extract static HTTP chapters or load and inspect a real tab → batch cache writes
     ↓

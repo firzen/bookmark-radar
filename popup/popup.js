@@ -195,3 +195,26 @@ function escapeHtml(str) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 }
+
+const hostInput = document.getElementById('backupHosts');
+const hostStatus = document.getElementById('hostStatus');
+const saveHosts = document.getElementById('saveHosts');
+hostInput.disabled = saveHosts.disabled = true;
+chrome.storage.local.get('backupHosts').then(({ backupHosts }) => {
+  hostInput.value = backupHosts || '';
+  hostInput.disabled = saveHosts.disabled = false;
+}).catch(() => { hostStatus.textContent = t('hostStorageError'); });
+hostInput.addEventListener('input', () => { hostStatus.textContent = ''; });
+saveHosts.addEventListener('click', async () => {
+  const text = hostInput.value.trim();
+  if (!parseBackupHosts(text)) {
+    hostStatus.textContent = t('invalidHosts');
+    return;
+  }
+  try {
+    await chrome.storage.local.set({ backupHosts: text });
+    hostStatus.textContent = t('hostsSaved');
+  } catch {
+    hostStatus.textContent = t('hostStorageError');
+  }
+});
