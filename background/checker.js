@@ -255,7 +255,7 @@ async function resolveHttpRedirects(url) {
  * SW 抓取 HTML，由离屏文档解析 HTTP 书签。静态分析不执行网页 JS，
  * 对服务端渲染的页面有效，JS 渲染的列表识别不出（调用方会视情况用标签页复核）
  */
-async function fetchAndAnalyze(bookmark) {
+async function fetchAndAnalyze(bookmark, noteResponse = () => {}) {
   // http 地址先解析跳转终点，直接分析最终目标（规避浏览器协议升级
   // 在第一跳失败导致整链不可用，如 51cto 博客 http→https://blog.51cto.com）
   const targetUrl = /^http:/i.test(bookmark.url)
@@ -276,6 +276,7 @@ async function fetchAndAnalyze(bookmark) {
     });
     clearTimeout(timer);
 
+    noteResponse(resp.status);
     const buf = await resp.arrayBuffer();
     // 先用 latin1 无损解码嗅探 charset，再按真实 charset 重新解码（老 http 站点常用 gbk 等）
     const raw = new TextDecoder('latin1').decode(buf);
@@ -350,7 +351,7 @@ async function isTabOnErrorPage(tabId) {
 // 每个工作标签独立等待。停止扫描时同时唤醒所有等待中的标签。
 const challengeStops = new Set();
 
-async function resolveChallenge(tabId, extracted, httpTarget = '') {
+async function resolveChallenge(tabId, extracted, httpTarget = '', looped = () => false) {
   if ((!httpTarget && extracted.status !== 'cf_challenge') || scanState.shouldStop) return extracted;
 
   const deadline = Date.now() + loadTimeoutMs;
@@ -359,7 +360,7 @@ async function resolveChallenge(tabId, extracted, httpTarget = '') {
   challengeStops.add(stop);
   try {
     if (httpTarget || humanVerifyEnabled) await Promise.race([activateTabForChallenge(tabId), stopped]);
-    while (!scanState.shouldStop && Date.now() < deadline) {
+    while (!scanState.shouldStop && !looped() && Date.now() < deadline) {
       await Promise.race([delay(Math.min(1000, deadline - Date.now())), stopped]);
       if (scanState.shouldStop || Date.now() >= deadline) break;
       let tab;
@@ -409,17 +410,30 @@ async function resolveChallenge(tabId, extracted, httpTarget = '') {
  * @param {string} target 实际导航/抓取的地址（http 升级重试时可能与书签 URL 不同）
  */
 async function checkUrlPipeline(bookmark, target, tabId) {
+  let httpStatus;
+  const noteResponse = status => { httpStatus = status; };
+  let redirectLoop = false;
+  const repeated = repeatedNavigation();
+  const onCommit = details => {
+    if (details.tabId !== tabId || details.frameId !== 0 || !/^https?:/.test(details.url)) return;
+    if (repeated(details.url, Date.now())) {
+      redirectLoop = true;
+      blocked.abort();
+    }
+  };
   // 统一补齐结果外壳，避免各返回点重复字段（url 保留书签原地址）
   const done = (r) => ({
     bookmarkId: bookmark.id,
     bookmarkName: bookmark.title,
     url: bookmark.url,
     pageTitle: r.pageTitle || '',
-    isDirectory: !!r.isDirectory,
-    lastChapter: r.lastChapter || null,
-    status: r.status,
-    message: r.message,
-    noCache: !!r.noCache,
+    isDirectory: !redirectLoop && !!r.isDirectory,
+    lastChapter: redirectLoop ? null : r.lastChapter || null,
+    status: redirectLoop ? SCAN_STATUS.ERROR : r.status,
+    message: redirectLoop ? t('redirectLoop') : r.message,
+    redirectLoop,
+    httpStatus,
+    noCache: redirectLoop || !!r.noCache,
     netError: r.netError,
   });
 
@@ -430,7 +444,7 @@ async function checkUrlPipeline(bookmark, target, tabId) {
   const isHttp = /^http:/i.test(target);
   let staticResult = null;
   if (isHttp) {
-    staticResult = await fetchAndAnalyze({ ...bookmark, url: target });
+    staticResult = await fetchAndAnalyze({ ...bookmark, url: target }, noteResponse);
     if (hasChapter(staticResult) || scanState.shouldStop) return done(staticResult);
   }
 
@@ -461,6 +475,7 @@ async function checkUrlPipeline(bookmark, target, tabId) {
   if (chrome.webNavigation && chrome.webNavigation.onErrorOccurred) {
     try {
       chrome.webNavigation.onErrorOccurred.addListener(navErrListener);
+      chrome.webNavigation.onCommitted?.addListener(onCommit);
     } catch (e) { /* 无 webNavigation 权限时退化为通用诊断 */ }
   }
   // 导航捕获到 net 错误时，给出带错误码的具体诊断
@@ -480,7 +495,7 @@ async function checkUrlPipeline(bookmark, target, tabId) {
   // 注：无 tabs 权限且 <all_urls> 不覆盖 chrome-error:// 时 tab.url 读不到，
   // 调用方可通过注入异常文案（showing error page）传入判定结果
   const tryFetchFallback = async (tabShowsErrorPage = false) => {
-    if (!staticResult) staticResult = await fetchAndAnalyze({ ...bookmark, url: target });
+    if (!staticResult) staticResult = await fetchAndAnalyze({ ...bookmark, url: target }, noteResponse);
     if (!staticResult || staticResult.diagnosticOnly) return null;
     if (!staticResult.fetchFailed) {
       // 静态抓取拿到了 HTTP 错误响应（如 403/5xx）：
@@ -501,6 +516,7 @@ async function checkUrlPipeline(bookmark, target, tabId) {
   };
 
   const handleBlock = async () => {
+    if (redirectLoop) return done({});
     const generic = { ...navDiag(), noCache: true };
     if (!isHttp || !/^http:/i.test(navTarget)) return done(generic);
     let httpsFailed = false;
@@ -524,7 +540,7 @@ async function checkUrlPipeline(bookmark, target, tabId) {
     const status = blockedHttpStatus(staticResult, httpsFailed);
     if (status === SCAN_STATUS.NETWORK_ERROR) return done(generic);
     const message = t(status === SCAN_STATUS.HTTP_CONFIRM ? 'httpConfirmMessage' : 'cfMessage');
-    const result = await resolveChallenge(tabId, { status, message }, navTarget);
+    const result = await resolveChallenge(tabId, { status, message }, navTarget, () => redirectLoop);
     return done({ ...result, pageTitle: result.title });
   };
 
@@ -584,7 +600,7 @@ async function checkUrlPipeline(bookmark, target, tabId) {
       return (await tryFetchFallback()) || done({ status: 'parse_error', message: t('parseErrorMsg') });
     }
 
-    let final = await resolveChallenge(tabId, extracted);
+    let final = await resolveChallenge(tabId, extracted, '', () => redirectLoop);
 
     // 反爬误判兜底重试：
     // 当提取器报告错误（如 403）且静态抓取也是非 200 时，说明站点反爬同时
@@ -601,7 +617,7 @@ async function checkUrlPipeline(bookmark, target, tabId) {
           const retryResults = await injectExtractor(tabId);
           const retryExtracted = retryResults && retryResults[0] && retryResults[0].result;
           if (retryExtracted) {
-            final = await resolveChallenge(tabId, retryExtracted);
+            final = await resolveChallenge(tabId, retryExtracted, '', () => redirectLoop);
           }
         } catch (e) {
           if (e.message === 'TAB_CLOSED') throw e;
@@ -647,6 +663,7 @@ async function checkUrlPipeline(bookmark, target, tabId) {
 
     // 空白网关响应没有正文可供提取。不能将它缓存为普通网页。
     if (final.emptyPage && staticResult?.status === SCAN_STATUS.SERVER_ERROR) return done(staticResult);
+    if (final.emptyPage && !final.isDirectory) return done({ status: 'parse_error', message: t('parseErrorMsg') });
     return done({
       pageTitle: final.title,
       isDirectory: final.isDirectory,
@@ -658,6 +675,11 @@ async function checkUrlPipeline(bookmark, target, tabId) {
     if (error.message === 'TAB_CLOSED') throw error;
     return done({ status: 'error', message: error.message || t('unknownError') });
   } finally {
+    chrome.webNavigation.onCommitted?.removeListener(onCommit);
+    if (redirectLoop) {
+      // 终止脚本触发的持续刷新，不让旧页面在下一个书签的重试间隔内继续请求。
+      try { await chrome.tabs.update(tabId, { url: 'about:blank' }); } catch { /* 已关闭 */ }
+    }
     try { chrome.webNavigation.onErrorOccurred.removeListener(navErrListener); } catch (e) { /* 已移除 */ }
   }
 }
@@ -670,8 +692,16 @@ async function checkUrlPipeline(bookmark, target, tabId) {
  * 而扩展按原 http 地址导航会直接拿到连接层错误（如 cnblogs 的
  * ERR_CONNECTION_CLOSED），不应误报为死链
  */
-async function checkBookmark(bookmark, tabId) {
-  const result = await checkUrlPipeline(bookmark, bookmark.url, tabId);
+async function checkBookmark(bookmark, tabId, record = () => {}) {
+  async function visit(url) {
+    const started = Date.now();
+    const result = await checkUrlPipeline(bookmark, url, tabId);
+    record({ origin: url.split('/').slice(0, 3).join('/').replace(/\/\/.*@/, '//'),
+      started, elapsed: Date.now() - started, status: result.status, httpStatus: result.httpStatus,
+      detail: (result.message || result.netError || '').slice(0, 240) });
+    return result;
+  }
+  const result = await visit(bookmark.url);
 
   if (scanState.shouldStop || result.noCache || !/^http:/i.test(bookmark.url)) return result;
 
@@ -679,7 +709,7 @@ async function checkBookmark(bookmark, tabId) {
   // 说明 http 通道可用；仅连接层失败（network_error/timeout）才值得升级再试
   if (result.status !== 'network_error' && result.status !== 'timeout') return result;
 
-  const upgraded = await checkUrlPipeline(bookmark, bookmark.url.replace(/^http:/i, 'https:'), tabId);
+  const upgraded = await visit(bookmark.url.replace(/^http:/i, 'https:'));
   if (upgraded.status === 'network_error' || upgraded.status === 'timeout') {
     // https 也不可达时保留 http 侧的原始诊断（更贴近书签本身的问题）
     return result;

@@ -1,4 +1,9 @@
 {
+  "scanDetails": { "message": "诊断" },
+  "closeDetails": { "message": "关闭" },
+  "primaryAttempt": { "message": "原站" },
+  "backupAttempt": { "message": "备用站" },
+  "redirectLoop": { "message": "检测到重复跳转，已停止加载" },
   "backupTitle": { "message": "备用域名" },
   "backupHint": { "message": "每行一组，例如 books.example.com=mirror.example.com。仅填写可信站点。重试失败后会向备用站发送原路径。留空保存可关闭。" },
   "saveHosts": { "message": "保存" },

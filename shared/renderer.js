@@ -16,6 +16,15 @@ function escapeHtml(str) {
     .replace(/'/g, '&#039;');
 }
 
+function formatAttempts(item) {
+  return (item.attempts || []).map((entry, index) => {
+    const source = t(entry.backup ? 'backupAttempt' : 'primaryAttempt');
+    const time = new Date(entry.started).toLocaleString(DATE_LOCALE);
+    const code = entry.httpStatus ? ' · HTTP ' + entry.httpStatus : '';
+    return `${index + 1}. ${source} · ${entry.origin} · ${time} · ${entry.elapsed} ms${code}\n${entry.status} · ${entry.detail}`;
+  }).join('\n\n');
+}
+
 function releasedIcon() {
   const label = escapeHtml(t('released'));
   return `<span class="directory-released" role="img" title="${label}" aria-label="${label}">✓</span>`;
@@ -175,6 +184,7 @@ function createGroupElement(group, selectable) {
             </a>` : escapeHtml(item.bookmarkName)}
           </td>
           <td class="cell-title" title="${escapeHtml(item.pageTitle)}">
+            ${item.attempts?.length ? `<button class="attempt-log" type="button" data-log-id="${escapeHtml(item.bookmarkId)}">${t('scanDetails')}</button>` : ''}
             ${escapeHtml(item.pageTitle) || '\u2014'}
           </td>
           <td class="cell-chapter ${item.lastChapter ? '' : 'na'}">
@@ -229,6 +239,7 @@ function generateTextReport(data) {
     for (const item of group.items) {
       lines.push(`  ${t('txtBookmark', [item.bookmarkName])}`);
       lines.push(`  ${t('txtTitle', [item.pageTitle || '\u2014'])}`);
+      if (item.attempts?.length) lines.push(formatAttempts(item));
       if (item.backupHost) lines.push(`  ${t('backupSource', [item.backupHost])}`);
       if (item.history) lines.push(`  ${historyWarning(item)} · ${historyDetails(item)}`);
       lines.push(`  ${t('txtLast', [item.lastChapter || item.message || '\u2014'])}`);

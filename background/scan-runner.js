@@ -291,9 +291,20 @@ async function runScanQueue(bookmarks, { concurrency, onResult, cache }) {
   try {
     // 每个工作标签领取一个主机，完成后继续领取下一个主机。
     const queues = groups.values();
+    const retained = new Set();
     let workerError;
     const check = createScanChecker(hosts, () => scanState.shouldStop || !!workerError);
     const workerPromises = workerTabs.map(async (worker) => {
+      async function retain(host) {
+        if (retained.has(host)) return worker.id;
+        retained.add(host);
+        const oldId = worker.id;
+        const replacement = await chrome.tabs.create({ url: 'about:blank', active: false });
+        worker.id = replacement.id;
+        await setCheckpointWorkerTabs(workerTabs.map(tab => tab.id));
+        try { await chrome.tabs.ungroup(oldId); } catch { /* 标签未分组或已关闭 */ }
+        return worker.id;
+      }
       for (const queue of queues) {
         for (const bookmark of queue) {
           if (workerError) return;
@@ -303,7 +314,7 @@ async function runScanQueue(bookmarks, { concurrency, onResult, cache }) {
           scanState.currentBookmark = bookmark.title;
           sendProgressUpdate();
 
-          const raw = await check(bookmark, worker.id);
+          const raw = await check(bookmark, worker.id, retain);
           if (scanState.shouldStop) throw new Error('SCAN_STOPPED');
           const result = cache.apply(raw);
 

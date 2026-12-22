@@ -213,3 +213,18 @@ function shouldRetryScan(result) {
   return result.status === SCAN_STATUS.NETWORK_ERROR &&
     (!result.netError || /ERR_(?:CONNECTION_(?:CLOSED|RESET|REFUSED|TIMED_OUT)|EMPTY_RESPONSE|TIMED_OUT|PROXY_|TUNNEL_CONNECTION_FAILED|NETWORK_CHANGED)/.test(result.netError));
 }
+
+// 同一主文档在短时间内反复提交。普通单次刷新和 URL 片段变化不计为循环。
+function repeatedNavigation() {
+  const events = [];
+  return (url, now) => {
+    const key = url.split('#')[0];
+    while (events.length && now - events[0].time > 8000) events.shift();
+    events.push({ key, time: now });
+    return events.filter(event => event.key === key).length >= 4;
+  };
+}
+
+function canTryBackup(result) {
+  return shouldRetryScan(result) || result.status === SCAN_STATUS.CF_CHALLENGE || result.redirectLoop;
+}

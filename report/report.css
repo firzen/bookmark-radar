@@ -165,3 +165,32 @@ body {
   font-size: 11px;
   color: #526785;
 }
+
+.attempt-log {
+  float: right;
+  margin-left: 6px;
+  padding: 2px 4px;
+  color: #355a92;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+.attempt-log:hover { text-decoration: underline; }
+#attemptDialog {
+  margin: auto;
+  width: min(620px, 92vw);
+  border: none;
+  border-radius: 10px;
+  padding: 20px;
+}
+#attemptDialog::backdrop { background: rgb(15 23 42 / 40%); }
+#attemptDialog pre {
+  margin: 14px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 60vh;
+  overflow: auto;
+  line-height: 1.6;
+}
+#attemptDialog form { text-align: right; }
+#attemptDialog button { padding: 4px 14px; cursor: pointer; }

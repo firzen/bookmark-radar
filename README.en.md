@@ -75,9 +75,11 @@
 
 ## Retries and backup domains
 
-Full scans and selective rescans check one URL per hostname at a time. Temporary connection errors, timeouts and server errors trigger retries after 2, 5 and 10 seconds. Verification pages, HTTP prompts and 404s do not trigger failover.
+Full scans and selective rescans check one URL per hostname at a time. Temporary connection errors, timeouts and server errors trigger retries after 2, 5 and 10 seconds. HTTP prompts and 404s do not trigger failover.
 
-Expand **Backup domains** in the popup. Enter one pair per line, e.g. `books.example.com=mirror.example.com`. Save to apply on the next scan. The default is empty. Clear and save to disable. Use trusted sites only because the alternate host receives the path. URLs with credentials, non-default ports, query strings or fragments are excluded. After retries fail, the extension checks the backup once and accepts only valid chapters. The bookmark and cache key keep the original URL.
+Expand **Backup domains** in the popup. Enter one pair per line, e.g. `books.example.com=mirror.example.com`. Save to apply on the next scan. The default is empty. Clear and save to disable. Use trusted sites only because the alternate host receives the path. URLs with credentials, non-default ports, query strings or fragments are excluded. After retries fail, a human verification times out or redirects loop, the extension checks the configured backup once and accepts only valid chapters. The bookmark and cache key keep the original URL.
+
+Report **Details** lists the time, duration, background HTTP code when available, and outcome of each original and backup check. Loading stops after four commits of the same top-level URL within eight seconds. After verification times out, up to one tab per host per scan stays open for inspection. Rescan the bookmark after manual verification.
 
 ## How HTTP bookmarks are checked
 

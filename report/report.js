@@ -278,3 +278,13 @@ document.addEventListener('click', async event => {
     alert(error.message);
   }
 });
+
+document.addEventListener('click', event => {
+  const button = event.target.closest('[data-log-id]');
+  if (!button) return;
+  const item = currentResults.results.find(r => r.bookmarkId === button.dataset.logId);
+  if (!item) return;
+  const dialog = document.getElementById('attemptDialog');
+  dialog.querySelector('pre').textContent = item.bookmarkName + '\n\n' + formatAttempts(item);
+  dialog.showModal();
+});

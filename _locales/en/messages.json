@@ -1,4 +1,9 @@
 {
+  "scanDetails": { "message": "Details" },
+  "closeDetails": { "message": "Close" },
+  "primaryAttempt": { "message": "Original" },
+  "backupAttempt": { "message": "Backup" },
+  "redirectLoop": { "message": "Repeated redirects detected. Loading stopped." },
   "backupTitle": { "message": "Backup domains" },
   "backupHint": { "message": "One pair per line, e.g. books.example.com=mirror.example.com. Only use trusted sites. The backup receives the original path after retries fail. Save an empty list to disable." },
   "saveHosts": { "message": "Save" },
