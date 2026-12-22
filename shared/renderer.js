@@ -169,11 +169,13 @@ function createGroupElement(group, selectable) {
             ${escapeHtml(item.pageTitle) || '\u2014'}
           </td>
           <td class="cell-chapter ${item.lastChapter ? '' : 'na'}">
-            ${item.lastChapter ? escapeHtml(item.lastChapter) : escapeHtml(item.message || '\u2014')}
-            ${item.history ? `<span class="history-warning ${item.status === 'not_found' ? 'missing' : ''}" title="${escapeHtml(historyDetails(item))}">${escapeHtml(historyWarning(item))}</span>` : ''}
-            ${selectable && item.isDirectory && item.lastChapter ? (item.protectionReleased ? t('released') :
-              `<button class="release-directory" data-release-url="${escapeHtml(item.url)}">${t('releaseDirectory')}</button>`) : ''}
-            ${isUpdated ? `<span class="chapter-new-badge" title="${escapeHtml(item.previousChapter || '')}">${t('chapterNew')}</span>` : ''}
+            <div class="chapter-line">
+              <span class="chapter-value" title="${escapeHtml(item.lastChapter || item.message || '')}">${escapeHtml(item.lastChapter || item.message || '\u2014')}</span>
+              ${isUpdated ? `<span class="chapter-new-badge" title="${escapeHtml(item.previousChapter || '')}">${t('chapterNew')}</span>` : ''}
+              ${selectable && item.isDirectory && item.lastChapter ? (item.protectionReleased ? t('released') :
+                `<button class="release-directory" data-release-url="${escapeHtml(item.url)}">${t('releaseDirectory')}</button>`) : ''}
+              ${item.history ? `<span class="history-warning ${item.status === 'not_found' ? 'missing' : ''}" title="${escapeHtml(historyDetails(item))}">${escapeHtml(historyWarning(item))}</span>` : ''}
+            </div>
           </td>
         </tr>`;
       }).join('')}

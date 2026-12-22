@@ -35,14 +35,47 @@ body {
   font-size: 12px;
 }
 
-/* 表格列宽更宽松 */
-.result-table td,
-.result-table th {
-  padding: 10px 14px;
+/* 固定列宽，避免长网页标题挤压章节和操作。 */
+.group-header { padding: 7px 12px; }
+.result-table { table-layout: fixed; }
+.result-table th,
+.result-table td {
+  padding: 5px 9px;
+  max-width: none;
+  line-height: 18px;
+  vertical-align: middle;
 }
 
-.cell-title {
-  max-width: 480px;
+.result-table th:nth-last-child(3) { width: 22%; }
+.result-table th:last-child { width: 34%; }
+.result-table td.cell-check,
+.result-table th.cell-check { padding: 0 0 0 5px; }
+.rescan-check { vertical-align: middle; }
+
+.chapter-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 6px;
+  white-space: normal;
+}
+
+.chapter-value {
+  flex: 1 1 85px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chapter-line .history-warning {
+  flex-basis: 100%;
+  font-size: 11px;
+  line-height: 15px;
+}
+
+@media (max-width: 850px) {
+  .result-table th:last-child { width: 42%; }
 }
 
 /* 删除确认弹层 */
@@ -99,12 +132,13 @@ body {
 }
 
 .release-directory {
-  display: block;
+  margin-left: auto;
   border: 0;
   background: transparent;
-  padding: 3px 0;
+  padding: 0 2px;
+  line-height: 18px;
   color: #526785;
-  font-size: 12px;
+  font-size: 11px;
   cursor: pointer;
 }
 .release-directory:hover { text-decoration: underline; }
