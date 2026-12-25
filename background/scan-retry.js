@@ -27,20 +27,9 @@ function createScanChecker(hosts, cancelled) {
       }
       return { ...result, attempts };
     }
-    let result = await visit(bookmark);
-    let retries = 0;
-    for (const seconds of [2, 5, 10]) {
-      if (!shouldRetryScan(result)) break;
-      scanState.currentBookmark = t('retryProgress', [bookmark.title, String(seconds)]);
-      sendProgressUpdate();
-      await delay(seconds * 1000);
-      if (cancelled()) throw new Error('SCAN_STOPPED');
-      result = await visit(bookmark);
-      retries++;
-    }
+    const result = await visit(bookmark);
     if (!canTryBackup(result)) return result;
 
-    if (retries) result.message = t('retryFailed', [result.message || t('unknownError'), String(retries)]);
     const url = backupAddress(bookmark.url, hosts);
     if (!url) return result;
     const alternate = await visit({ ...bookmark, url }, true);

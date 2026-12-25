@@ -106,7 +106,7 @@ function showOpenReport(data) {
 
 // 已提取章节快捷列表
 function showChapters(data) {
-  const rank = item => item.chapterChanged ? 0 : item.history ? 1 : 2;
+  const rank = item => isNetworkFailure(item) ? 3 : item.chapterChanged ? 0 : item.history ? 1 : 2;
   const items = data.chapters.sort((a, b) => rank(a) - rank(b));
   if (items.length === 0) {
     chaptersSection.classList.add('hidden');

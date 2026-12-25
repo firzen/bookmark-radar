@@ -215,8 +215,13 @@ function cacheKey(url) {
   return String(url || '');
 }
 
-// 仅重试临时故障。确认页、权限错误、证书错误和明确不存在的页面不重试。
-function shouldRetryScan(result) {
+// 弹窗将网络错误和超时统一排到章节列表末尾。
+function isNetworkFailure(result) {
+  return result.status === SCAN_STATUS.NETWORK_ERROR || result.status === SCAN_STATUS.TIMEOUT;
+}
+
+// 仅临时故障可以切换备用地址。确认页、权限错误、证书错误和明确不存在的页面不切换。
+function isTransientScanFailure(result) {
   if (result.noCache) return false;
   if (result.status === SCAN_STATUS.TIMEOUT || result.status === SCAN_STATUS.SERVER_ERROR) return true;
   return result.status === SCAN_STATUS.NETWORK_ERROR &&
@@ -235,7 +240,7 @@ function repeatedNavigation() {
 }
 
 function canTryBackup(result) {
-  return shouldRetryScan(result) || result.status === SCAN_STATUS.CF_CHALLENGE || result.redirectLoop;
+  return isTransientScanFailure(result) || result.status === SCAN_STATUS.CF_CHALLENGE || result.redirectLoop;
 }
 
 // 特别篇可单独形成目录，但不参与正篇序号竞争。

@@ -87,11 +87,13 @@ The extension saves new results every 10 URLs or 3 seconds and saves the remaind
 
 Deletion runs once per ID. The report counts deleted, missing and failed items separately. Failed items stay selected with an explanation. Only empty folders can be deleted. Chapter detection skips blog archives, calendars and date-only labels. Scans discard date-only chapter histories and snapshots.
 
-## Retries and backup domains
+The popup chapter list places historical chapter entries with network errors or timeouts at the end.
 
-Full scans and selective rescans check one URL per hostname at a time. Temporary connection errors, timeouts and server errors trigger retries after 2, 5 and 10 seconds. HTTP prompts and 404s do not trigger failover.
+## Network errors and backup domains
 
-Expand **Backup domains** in the popup. Enter one pair per line, e.g. `books.example.com=mirror.example.com`. Save to apply on the next scan. The default is empty. Clear and save to disable. Use trusted sites only because the alternate host receives the path. URLs with credentials, non-default ports, query strings or fragments are excluded. After retries fail, a human verification times out or redirects loop, the extension checks the configured backup once and accepts only valid chapters. The bookmark and cache key keep the original URL.
+Full scans and selective rescans check one URL per hostname at a time. Temporary connection errors, timeouts and server errors no longer trigger automatic retries of the original URL. HTTP prompts and 404s do not trigger failover.
+
+Expand **Backup domains** in the popup. Enter one pair per line, e.g. `books.example.com=mirror.example.com`. Save to apply on the next scan. The default is empty. Clear and save to disable. Use trusted sites only because the alternate host receives the path. URLs with credentials, non-default ports, query strings or fragments are excluded. When the original site has a temporary failure, human verification times out or redirects loop, the extension checks the configured backup once and accepts only valid chapters. The bookmark and cache key keep the original URL.
 
 Report **Details** lists the time, duration, background HTTP code when available, and outcome of each original and backup check. Loading stops after four commits of the same top-level URL within eight seconds. After verification times out, up to one tab per host per scan stays open for inspection. Rescan the bookmark after manual verification.
 
