@@ -32,177 +32,171 @@ function browserLikeUserAgent() {
   return 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
 }
 
+// 每次导航拥有独立的文档身份。监听器保留到管道结束，以跟踪验证页刷新。
+const scanDocuments = new Map();
+
+function releaseScanDocument(tabId) {
+  const state = scanDocuments.get(tabId);
+  if (!state) return;
+  chrome.webNavigation.onBeforeNavigate.removeListener(state.before);
+  chrome.webNavigation.onCommitted.removeListener(state.commit);
+  scanDocuments.delete(tabId);
+}
+
+function sameDocumentUrl(a, b) {
+  if (!a || !b) return false;
+  try {
+    const left = new URL(a);
+    const right = new URL(b);
+    left.hash = right.hash = '';
+    return left.href === right.href;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * 导航到目标 URL 并等待该次导航的页面加载完成。
- *
- * 复用标签页时，上一页的 `complete` 事件可能会在下一次 `tabs.update()` 后才
- * 到达。不能只按 tabId 判断，否则会把上一页的 DOM 当作当前书签来提取。
- * 这里先注册监听器，再发起导航，并要求本次导航至少出现过目标 URL，才接受
- * complete/readyState 信号；目标 URL 后的重定向仍会被允许。
- *
- * 除标签 status=complete 外，还会轮询 document.readyState：
- * 部分页面因广告/统计脚本挂起导致 load 永不触发（标签一直 loading），
- * 但 DOM 已解析完毕（readyState=interactive），此时内容已可提取，不应判为超时
- *
- * URL 匹配采用宽松规则：导航可能在途中被 301 改写到不同 host/path
- * （如 http://x.blog.51cto.com/… → https://blog.51cto.com/x/…），
- * 精确匹配会漏掉这类事件导致 complete/readyState 信号全被门控拒绝、
- * 最终误判为加载超时。只要观察到「离开了原页面」即视为本次导航的一部分
- * @param {string} expectedUrl - 本次导航请求的目标 URL
+ * 必须看到本次目标的主框架导航开始及新文档提交，才检查 readyState。
+ * pendingUrl/loading 仅表示导航请求，不能证明标签中的旧文档已销毁。
+ * HTTP 重定向可在不同地址提交，因此以导航事件和 documentId 跟踪身份。
  */
-function navigateAndWaitForTabComplete(tabId, expectedUrl, timeoutMs = 30000, blockedSignal) {
-  // async executor：导航发起前需先 await 读取标签当前 URL 作为宽松匹配基准
-  return new Promise(async (resolve) => {
-    let resolved = false;
+async function navigateAndWaitForTabComplete(tabId, expectedUrl, timeoutMs = 30000, blockedSignal) {
+  releaseScanDocument(tabId);
+  let previous;
+  try { previous = await chrome.webNavigation.getFrame({ tabId, frameId: 0 }); } catch { /* 空标签 */ }
+  if (scanState.shouldStop || blockedSignal?.aborted) return false;
 
-    // 忽略 hash 差异：Chrome 有时会在导航过程中省略或单独处理 fragment。
-    // 同时接受同 host 的路径变体（末尾斜杠/查询串差异）：站点常见的规范化
-    // 重定向不应切断本次导航的完成信号
-    const isExpectedUrl = (url) => {
-      if (!url) return false;
-      try {
-        const actual = new URL(url);
-        const expected = new URL(expectedUrl);
-        actual.hash = '';
-        expected.hash = '';
-        if (actual.href === expected.href) return true;
-        return actual.origin === expected.origin
-          && actual.pathname.replace(/\/$/, '') === expected.pathname.replace(/\/$/, '');
-      } catch (e) {
-        return url === expectedUrl;
-      }
-    };
+  const state = { started: false, documentId: null, url: '', requestedAt: Date.now() };
+  state.before = details => {
+    if (details.tabId !== tabId || details.frameId !== 0 || details.timeStamp < state.requestedAt) return;
+    if (!state.started && !sameDocumentUrl(details.url, expectedUrl)) return;
+    state.started = true;
+    // 导航开始后不得继续从正在离开的文档提取。
+    state.documentId = null;
+    state.url = '';
+  };
+  state.commit = details => {
+    if (details.tabId !== tabId || details.frameId !== 0 || !state.started
+      || details.timeStamp < state.requestedAt || !details.documentId
+      || details.documentId === previous?.documentId || !/^https?:/.test(details.url)) return;
+    state.documentId = details.documentId;
+    state.url = details.url;
+  };
+  scanDocuments.set(tabId, state);
+  chrome.webNavigation.onBeforeNavigate.addListener(state.before);
+  chrome.webNavigation.onCommitted.addListener(state.commit);
 
-    // 宽松匹配：URL 与期望不同源也不同路径，但已离开导航发起前的原页面
-    // （about:blank 或上一份文档）。用于接收 301 改写到其他 host 后的
-    // complete/readyState 信号（如 51cto 子域 http → blog.51cto.com）
-    let startUrl = '';
-    try { startUrl = (await chrome.tabs.get(tabId)).url || ''; } catch (e) { /* 保持空 */ }
-    const isPartOfThisNavigation = (url) => {
-      if (!url || isExpectedUrl(url)) return true;
-      try {
-        if (startUrl && new URL(url).href === new URL(startUrl).href) return false;
-      } catch (e) { /* startUrl 无法解析时按宽松处理 */ }
-      return /^https?:/.test(url);
-    };
-
-    let targetDocumentStarted = false;
-
-    const listener = async (updatedTabId, changeInfo) => {
-      if (updatedTabId !== tabId) return;
-
-      // 看到目标 URL 表明后续即使跳转到其他地址，仍属于本次导航；
-      // 途中被 301 改写（URL 与期望不同但已离开原页面）同样算。
-      if (changeInfo.url && isPartOfThisNavigation(changeInfo.url)) {
-        targetDocumentStarted = true;
-      }
-
-      if (changeInfo.status === 'loading') {
-        try {
-          const tab = await chrome.tabs.get(tabId);
-          if (isPartOfThisNavigation(tab.url) || isPartOfThisNavigation(tab.pendingUrl)) {
-            targetDocumentStarted = true;
-          }
-        } catch (e) {
-          // 标签页可能已关闭，超时逻辑会负责结束等待。
-        }
-      }
-
-      if (changeInfo.status === 'complete' && targetDocumentStarted) {
-        cleanup();
-        resolve(true);
-      }
-    };
-
-    const cleanup = () => {
-      if (resolved) return;
-      resolved = true;
-      scanStops.delete(onBlocked);
-      blockedSignal?.removeEventListener('abort', onBlocked);
-      chrome.tabs.onUpdated.removeListener(listener);
-      clearInterval(readyStatePoller);
+  return new Promise(resolve => {
+    let finished = false;
+    let checking = false;
+    const finish = value => {
+      if (finished) return;
+      finished = true;
+      clearInterval(poller);
       clearTimeout(timer);
+      chrome.tabs.onUpdated.removeListener(updated);
+      chrome.webNavigation.onErrorOccurred.removeListener(failed);
+      blockedSignal?.removeEventListener('abort', stopped);
+      scanStops.delete(stopped);
+      resolve(value);
     };
-
-    // 轮询 readyState：导航未提交/跨源重定向中注入会失败，忽略继续。
-    // 返回 {readyState, url}：301 改写后 tab.url 与期望不同，
-    // 仍需用宽松规则确认轮询到的是本次导航的文档而非上一页
-    const readyStatePoller = setInterval(async () => {
+    const stopped = () => finish(false);
+    const check = async () => {
+      if (finished || checking || !state.documentId) return;
+      checking = true;
+      const documentId = state.documentId;
+      const url = state.url;
       try {
-        // 新导航尚未提交时，不能对上一份文档的 readyState 做出反应。
-        if (!targetDocumentStarted) return;
-        const tab = await chrome.tabs.get(tabId);
-        if (!isPartOfThisNavigation(tab.url)) return;
-        const [res] = await chrome.scripting.executeScript({
-          target: { tabId },
+        const [frame] = await chrome.scripting.executeScript({
+          target: { tabId, documentIds: [documentId] },
+          injectImmediately: true,
           func: () => ({ readyState: document.readyState, url: location.href }),
         });
-        if (res && res.result
-          && (res.result.readyState === 'interactive' || res.result.readyState === 'complete')
-          && isPartOfThisNavigation(res.result.url)) {
-          cleanup();
-          resolve(true);
-        }
-      } catch (e) {
-        // 页面尚未提交导航或已关闭，下一轮再试
-      }
-    }, 1000);
-
-    const timer = setTimeout(() => {
-      cleanup();
-      resolve(false);
-    }, timeoutMs);
-
-    const onBlocked = () => {
-      cleanup();
-      resolve(false);
+        if (state.documentId === documentId && frame?.documentId === documentId
+          && sameDocumentUrl(frame.result?.url, url)
+          && ['interactive', 'complete'].includes(frame.result?.readyState)) finish(true);
+      } catch { /* 提交途中或错误页，保留超时和网络错误诊断。 */ }
+      finally { checking = false; }
     };
-    if (scanState.shouldStop || blockedSignal?.aborted) return onBlocked();
-    scanStops.add(onBlocked);
-    blockedSignal?.addEventListener('abort', onBlocked);
-    chrome.tabs.onUpdated.addListener(listener);
-
-    // 必须在监听器注册完成后才发起导航，避免漏掉极快页面的 URL/loading 事件。
-    chrome.tabs.update(tabId, { url: expectedUrl }).catch(() => {
-      if (!resolved) {
-        cleanup();
-        resolve(false);
-      }
-    });
+    const updated = (id, info) => {
+      if (id === tabId && info.status === 'complete') void check();
+    };
+    const failed = details => {
+      if (details.tabId !== tabId || details.frameId !== 0
+        || details.timeStamp < state.requestedAt || !state.started) return;
+      // 取消旧导航也可能迟到；仅接收本次请求或当前文档对应的失败。
+      if (sameDocumentUrl(details.url, expectedUrl) || sameDocumentUrl(details.url, state.url)
+        || (details.documentId && details.documentId === state.documentId)) finish(false);
+    };
+    const poller = setInterval(check, 250);
+    const timer = setTimeout(stopped, timeoutMs);
+    chrome.tabs.onUpdated.addListener(updated);
+    chrome.webNavigation.onErrorOccurred.addListener(failed);
+    scanStops.add(stopped);
+    blockedSignal?.addEventListener('abort', stopped);
+    chrome.tabs.update(tabId, { url: expectedUrl }).catch(stopped);
   });
 }
 
 /**
- * 注入/调用提取脚本（带超时保护）。
- * 同一 document 的 isolated world 会保留已注入脚本；验证页重试不能重复注入
- * 含顶层 const 的 i18n/classifier/extractor 文件，否则会触发重复声明错误。
- * 页面导航卡住未提交时 executeScript 会无限等待，这里兜底返回 null。
+ * 所有注入阶段锁定同一 documentId。提交新文档时重试，不接收旧文档结果。
+ * 验证页刷新由导航监听器更新身份；超时后旧任务不得向后续书签注入。
  */
 function injectExtractor(tabId, timeoutMs = 15000) {
-  const callExistingExtractor = () => chrome.scripting.executeScript({
-    target: { tabId },
-    func: () => {
-      const extract = globalThis.__bookmarkRadarExtractCurrentDocument;
-      return typeof extract === 'function' ? extract() : null;
-    },
-  });
-
+  const state = scanDocuments.get(tabId);
+  let active = true;
   const run = async () => {
-    // 新文档没有该全局函数，才按依赖顺序加载脚本；已有时直接重新提取。
-    const [probe] = await chrome.scripting.executeScript({
-      target: { tabId },
-      func: () => typeof globalThis.__bookmarkRadarExtractCurrentDocument === 'function',
-    });
-    if (!probe || !probe.result) {
-      await chrome.scripting.executeScript({
-        target: { tabId },
-        files: ['shared/i18n.js', 'shared/classifier.js', 'content/extractor.js'],
-      });
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (!active || scanState.shouldStop || !state || scanDocuments.get(tabId) !== state) return null;
+      const documentId = state.documentId;
+      const url = state.url;
+      if (!documentId) { await delay(250); continue; }
+      const current = async () => {
+        if (!active || scanState.shouldStop || scanDocuments.get(tabId) !== state || state.documentId !== documentId) return false;
+        const frame = await chrome.webNavigation.getFrame({ tabId, frameId: 0 });
+        return active && !scanState.shouldStop && frame?.documentId === documentId && sameDocumentUrl(frame.url, url)
+          && state.documentId === documentId && scanDocuments.get(tabId) === state;
+      };
+      try {
+        if (!await current()) continue;
+        const target = { tabId, documentIds: [documentId] };
+        const [probe] = await chrome.scripting.executeScript({
+          target, injectImmediately: true,
+          func: () => ({
+            readyState: document.readyState,
+            hasExtractor: typeof globalThis.__bookmarkRadarExtractCurrentDocument === 'function',
+          }),
+        });
+        if (!await current()) continue;
+        if (!['interactive', 'complete'].includes(probe?.result?.readyState)) {
+          await delay(250);
+          continue;
+        }
+        if (!probe.result.hasExtractor) {
+          await chrome.scripting.executeScript({
+            target, injectImmediately: true, files: ['shared/i18n.js', 'shared/classifier.js', 'content/extractor.js'],
+          });
+        }
+        if (!await current()) continue;
+        const results = await chrome.scripting.executeScript({
+          target, injectImmediately: true,
+          func: () => ({
+            url: location.href,
+            extracted: typeof globalThis.__bookmarkRadarExtractCurrentDocument === 'function'
+              ? globalThis.__bookmarkRadarExtractCurrentDocument() : null,
+          }),
+        });
+        const frame = results?.[0];
+        if (frame?.documentId !== documentId || !sameDocumentUrl(frame.result?.url, url)
+          || !await current()) continue;
+        return [{ ...frame, result: frame.result.extracted }];
+      } catch (error) {
+        if (state.documentId === documentId) throw error;
+      }
     }
-    return callExistingExtractor();
+    return null;
   };
-
-  return waitForScan(timeoutMs, run);
+  return waitForScan(timeoutMs, run).finally(() => { active = false; });
 }
 
 /**
@@ -698,6 +692,7 @@ async function checkUrlPipeline(bookmark, target, tabId) {
     if (error.message === 'TAB_CLOSED') throw error;
     return done({ status: 'error', message: error.message || t('unknownError') });
   } finally {
+    releaseScanDocument(tabId);
     chrome.webNavigation.onCommitted?.removeListener(onCommit);
     if (redirectLoop) {
       // 终止脚本触发的持续刷新，不让旧页面在下一个书签的重试间隔内继续请求。
